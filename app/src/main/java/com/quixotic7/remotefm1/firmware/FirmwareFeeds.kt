@@ -9,6 +9,8 @@
 //   a feed       a URL the app reads: a site catalog (remotefm1.com/catalog.json: firmwares[], those with an rfm1
 //                object can be downloaded, its file relative to the catalog's URL) or a GitHub release (the API's
 //                releases/latest: its <id>-<version>.rfm1 assets, with size and sha256 digest)
+//   the ids      a firmware goes by its manifest's id. The site gives some another one (the Hub's: krisjangle, the
+//                manifest's kris_jangle): FeedSnapshot.manifestIDs takes the id from its file
 //   the merge    one entry per firmware id: its newest version (FirmwareVersion), the downloads of that version from
 //                every feed kept as alternatives; names, authors and descriptions filled in from a site catalog's
 //                entry of the same id
@@ -324,10 +326,36 @@ data class FeedSnapshot(
             return out.mapValues { (_, v) -> v.sortedWith { a, b -> FirmwareVersion.compare(b.version, a.version) } }
         }
 
+        /** the site catalogs' entries under their manifest's id, where the site gives another (the Hub's krisjangle):
+         *  the id of the release file with the same SHA-256, else the one in the entry's own file name (so also with
+         *  the releases offline or at another version). Never by how alike two ids look; an id the site already has
+         *  for another firmware isn't taken. The snapshots (and their cache) keep the site's ids */
+        private fun manifestIDs(snaps: List<FeedSnapshot>): List<FeedSnapshot> {
+            val bySHA = HashMap<String, HashSet<String>>()
+            for (s in snaps) if (s.feed.kind == FirmwareFeed.Kind.GITHUB) for (e in s.firmware) {
+                if (e.sha256.isNotEmpty()) bySHA.getOrPut(e.sha256) { HashSet() }.add(e.id)
+            }
+            return snaps.map { s ->
+                if (s.feed.kind != FirmwareFeed.Kind.SITE) return@map s
+                val firmware = s.firmware.toMutableList()
+                val details = LinkedHashMap(s.details)
+                for ((i, e) in s.firmware.withIndex()) {
+                    val same = bySHA[e.sha256] ?: emptySet()
+                    if (e.id in same) continue
+                    val id = same.singleOrNull() ?: idAndVersion(e.fileName)?.first ?: continue
+                    if (id == e.id || id in details || firmware.any { it.id == id }) continue
+                    firmware[i] = e.copy(id = id)
+                    details.remove(e.id)?.let { details[id] = it.copy(id = id) }
+                }
+                s.copy(firmware = firmware, details = details)
+            }
+        }
+
         /** every snapshot's details as one, by id: the first feed's entry, its empty fields filled from the later ones;
          *  RemoteFM1FW's catalog's text, image, editor and port always (the owner: "Always use the Catalog
          *  descriptions and thumbnails") */
-        fun details(snaps: List<FeedSnapshot>): Map<String, AvailableFirmware> {
+        fun details(feeds: List<FeedSnapshot>): Map<String, AvailableFirmware> {
+            val snaps = manifestIDs(feeds)
             val out = LinkedHashMap<String, AvailableFirmware>()
             for (s in snaps) for ((k, v) in s.details) {
                 val have = out[k]
@@ -356,7 +384,8 @@ data class FeedSnapshot(
 
         /** every feed's list as one: one entry per id, its newest version; the same version from several feeds keeps
          *  each download (in feed order); details filled in from the site catalogs. Sorted by name */
-        fun merge(snaps: List<FeedSnapshot>): List<AvailableFirmware> {
+        fun merge(feeds: List<FeedSnapshot>): List<AvailableFirmware> {
+            val snaps = manifestIDs(feeds)
             val details = details(snaps)
             val out = LinkedHashMap<String, AvailableFirmware>()
             for (s in snaps) {
