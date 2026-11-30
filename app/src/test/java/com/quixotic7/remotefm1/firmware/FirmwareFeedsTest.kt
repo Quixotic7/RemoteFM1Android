@@ -113,6 +113,68 @@ class FirmwareFeedsTest {
         assertEquals("", rel.firmware.first { it.id == "amb" }.name)
     }
 
+    /** the site's Hub id and the manifest's (trimmed live answers, 2026-11-29): one entry, the manifest's id */
+    @Test fun oneEntryWhenTheSiteHasAnotherID() {
+        val sha = "84d3adee34011ef2dd8228f8ff7a57a54581e696a9b23a8fad15af0ede9b618e"
+        fun site(vararg items: String) =
+            FeedSnapshot.parse("{\"firmwares\":[${items.joinToString(",")}]}".toByteArray(), FirmwareFeed.REMOTEFM1)
+        fun item(id: String, file: String, v: String, sha: String) = """
+            {"id":"$id","name":"Kris Jangle","version":"$v","tag":"Kris Jangle is a Christmas…","license":"MPL-2.0",
+             "repo":"doohinkus/kris-jangle","site":"https://doohinkus.github.io/kris-jangle/",
+             "rfm1":{"file":"fw/rfm1/$file","fileName":"$file","version":"$v","sha256":"$sha","size":581991}}"""
+        fun release(file: String, sha: String) = FeedSnapshot.parse("""{"tag_name":"current","assets":[
+            {"name":"$file","size":581991,"digest":"sha256:$sha","browser_download_url":"https://github.com/x/$file"}]}"""
+            .toByteArray(), FirmwareFeed.RELEASES)
+        val cards = FeedSnapshot.parse("""
+            {"firmwares":{"kris_jangle":{"tag":"Christmas carol game","what":"The card's text.","image":"images/kris_jangle.webp",
+             "editor":"https://example.com/editor","port":"Kris"}}}""".toByteArray(), FirmwareFeed.FW_CATALOG)
+        fun ids(vararg s: FeedSnapshot) = FeedSnapshot.merge(s.toList()).map { it.id }.sorted()
+        val s = site(item("krisjangle", "kris_jangle-0.15.rfm1", "0.15", sha))
+        val rel = release("kris_jangle-0.15.rfm1", sha)
+
+        // the same file: one entry, both downloads, the card's text, picture, editor and port, the site's other fields
+        val e = FeedSnapshot.merge(listOf(s, rel, cards)).single()
+        assertEquals("kris_jangle", e.id)
+        assertEquals(listOf(FirmwareFeed.REMOTEFM1.name, FirmwareFeed.RELEASES.name), e.downloads.map { it.feed })
+        assertEquals("Kris Jangle", e.name)
+        assertEquals("MPL-2.0", e.license)
+        assertEquals("https://doohinkus.github.io/kris-jangle/", e.site)
+        assertEquals(listOf("Christmas carol game", "The card's text.", "https://example.com/editor", "Kris"),
+            listOf(e.summary, e.about, e.editor, e.port))
+        assertTrue(e.image.endsWith("images/kris_jangle.webp"))
+        assertEquals(InstallState.Update("0.14"), e.state(listOf(file("kris_jangle", "0.14"))))
+        assertTrue(e.builtIn(listOf(CoreInfo("kris_jangle", version = "0.15"))))
+        val d = FeedSnapshot.details(listOf(s, rel, cards))
+        assertEquals(setOf("kris_jangle"), d.keys)
+        assertEquals("MPL-2.0", d["kris_jangle"]?.license)
+        assertEquals("Kris", d["kris_jangle"]?.port)
+        assertEquals("the snapshot (the cache) keeps the site's id", listOf("krisjangle"), s.firmware.map { it.id })
+        assertEquals(setOf("krisjangle"), s.details.keys)
+
+        // either feed newer (an older cached copy, or not deployed yet): the newer file only
+        for ((siteV, relV, from) in listOf(Triple("0.15", "0.16", FirmwareFeed.RELEASES), Triple("0.16", "0.15", FirmwareFeed.REMOTEFM1))) {
+            val m = FeedSnapshot.merge(listOf(site(item("krisjangle", "kris_jangle-$siteV.rfm1", siteV, "s$siteV")),
+                release("kris_jangle-$relV.rfm1", "r$relV"), cards)).single()
+            assertEquals("kris_jangle", m.id)
+            assertEquals("0.16", m.version)
+            assertEquals(listOf(from.name), m.downloads.map { it.feed })
+            assertEquals("MPL-2.0", m.license)
+            assertEquals("Christmas carol game", m.summary)
+        }
+        // a feed offline: the same id
+        assertEquals(listOf("kris_jangle"), ids(s, cards))
+        assertEquals(listOf("kris_jangle"), ids(rel, cards))
+        // a file name without the id: the same SHA-256
+        assertEquals(listOf("kris_jangle"), ids(site(item("krisjangle", "game.rfm1", "0.15", sha)), rel))
+
+        // two firmwares whose ids only look alike stay two, on the site too
+        assertEquals(listOf("kris_jangle", "krisjangle"), ids(site(item("krisjangle", "krisjangle-0.15.rfm1", "0.15", "aa")), rel))
+        val both = site(item("krisjangle", "kris_jangle-0.15.rfm1", "0.15", "aa"),
+            item("kris_jangle", "kris_jangle-0.15.rfm1", "0.15", sha))
+        assertEquals(listOf("kris_jangle", "krisjangle"), ids(both, rel))
+        assertEquals(2, FeedSnapshot.details(listOf(both)).size)
+    }
+
     @Test fun installState() {
         val e = entry("felucca", "1.6.2", "new", 1, listOf("https://x/f.rfm1"))
         assertEquals(InstallState.NotInstalled, e.state(emptyList()))
