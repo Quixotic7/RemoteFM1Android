@@ -710,6 +710,63 @@ JNIEXPORT jint JNICALL Java_com_quixotic7_remotefm1_RfmEngine_nativePreviewDirec
     return (jint)rfme_preview(host(p)->e, (uint32_t)have, static_cast<uint8_t *>(dst));
 }
 
+// (fb1) the frame at its own size as RGBA8888 into a direct buffer (up to 480 x 320 x 4) when it changed since
+// `have`; size[0], size[1] its width and height; its number
+JNIEXPORT jint JNICALL Java_com_quixotic7_remotefm1_RfmEngine_nativePreviewWide(JNIEnv *env, jclass, jlong p, jint have,
+                                                                                 jobject buf, jintArray size)
+{
+    void *dst = buf ? env->GetDirectBufferAddress(buf) : nullptr;
+    const jlong cap = dst ? env->GetDirectBufferCapacity(buf) : 0;
+    uint32_t w = 240, h = 240;
+    const uint32_t seq = rfme_preview_wide(host(p)->e, (uint32_t)have, static_cast<uint8_t *>(dst),
+                                           cap > 0 ? (uint32_t)cap : 0u, &w, &h);
+    if (size && env->GetArrayLength(size) >= 2) {
+        const jint wh[2] = {(jint)w, (jint)h};
+        env->SetIntArrayRegion(size, 0, 2, wh);
+    }
+    return (jint)seq;
+}
+
+// (fb1) the sizes the firmware offers into out (w, h, ...: at most out.length / 2); returns how many it has
+JNIEXPORT jint JNICALL Java_com_quixotic7_remotefm1_RfmEngine_nativeScreens(JNIEnv *env, jclass, jlong p, jintArray out)
+{
+    int32_t wh[16] = {};
+    const uint32_t n = rfme_screens(host(p)->e, wh, 8);
+    if (out) {
+        const jsize m = std::min<jsize>(env->GetArrayLength(out), (jsize)(2 * std::min<uint32_t>(n, 8)));
+        if (m > 0)
+            env->SetIntArrayRegion(out, 0, m, reinterpret_cast<const jint *>(wh));
+    }
+    return (jint)n;
+}
+
+JNIEXPORT jint JNICALL Java_com_quixotic7_remotefm1_RfmEngine_nativeScreensGen(JNIEnv *, jclass, jlong p)
+{
+    return (jint)rfme_screens_gen(host(p)->e);
+}
+
+JNIEXPORT void JNICALL Java_com_quixotic7_remotefm1_RfmEngine_nativeSetScreen(JNIEnv *, jclass, jlong p, jint w, jint h)
+{
+    rfme_set_screen(host(p)->e, (uint32_t)std::max(0, (int)w), (uint32_t)std::max(0, (int)h));
+}
+
+// out: width, height, asked_w, asked_h, resizes, refused, mirror
+JNIEXPORT void JNICALL Java_com_quixotic7_remotefm1_RfmEngine_nativeScreenStatus(JNIEnv *env, jclass, jlong p, jintArray out)
+{
+    rfme_screen_t s{};
+    rfme_screen_status(host(p)->e, &s);
+    if (out && env->GetArrayLength(out) >= 7) {
+        const jint v[7] = {(jint)s.width, (jint)s.height, (jint)s.asked_w, (jint)s.asked_h, (jint)s.resizes,
+                           (jint)s.refused, (jint)s.mirror};
+        env->SetIntArrayRegion(out, 0, 7, v);
+    }
+}
+
+JNIEXPORT void JNICALL Java_com_quixotic7_remotefm1_RfmEngine_nativeTestFbMirror(JNIEnv *, jclass, jlong p, jboolean on)
+{
+    rfme_test_fb_mirror(host(p)->e, on ? 1 : 0);
+}
+
 // rfme_panel into out (at least 56 ints): seq, keys, labels, enc[7], master, booted, play_green, master_pot,
 // pickup_seq, key_led[27], btn_led[14]; returns seq
 JNIEXPORT jint JNICALL Java_com_quixotic7_remotefm1_RfmEngine_nativePanel(JNIEnv *env, jclass, jlong p, jintArray out)

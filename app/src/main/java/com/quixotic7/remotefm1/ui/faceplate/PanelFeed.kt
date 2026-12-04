@@ -39,6 +39,19 @@ interface PanelEngine {
     fun buttonNames(): ButtonNames
     /** (A6) one channel message to the engine's MIDI in (toFirmware: straight to the firmware's) */
     fun midiIn(bytes: ByteArray, toFirmware: Boolean) {}
+    /** (fb1) the screen at its own size (RGBA, up to 480 x 320) into [buf] when it changed since [have]; [size] its
+     *  width and height; its number. Without wide screens: [preview] at 240 x 240 */
+    fun previewWide(have: Int, buf: ByteBuffer, size: IntArray): Int {
+        size[0] = 240
+        size[1] = 240
+        return preview(have, buf)
+    }
+    /** (fb1) the sizes the firmware offers, best first (empty: 240 x 240 only); [screensGen] moves when they may
+     *  have changed */
+    fun screens(): List<IntArray> = emptyList()
+    val screensGen: Int get() = 0
+    /** (fb1) the size to show (the engine asks 240 x 240 itself while the user's FM-1 or the Move mirrors) */
+    fun setScreen(w: Int, h: Int) {}
 }
 
 /** the app's engine as the faceplate sees it */
@@ -51,6 +64,10 @@ class EnginePanel(private val e: RfmEngine) : PanelEngine {
     override val buttonNamesGen get() = e.buttonNamesGen
     override fun buttonNames(): ButtonNames = PanelFeed.parseNames(e.buttonNamesText())
     override fun midiIn(bytes: ByteArray, toFirmware: Boolean) { e.midiIn(bytes, toFirmware = toFirmware) }
+    override fun previewWide(have: Int, buf: ByteBuffer, size: IntArray) = e.previewWide(have, buf, size)
+    override fun screens() = e.screens()
+    override val screensGen get() = e.screensGen
+    override fun setScreen(w: Int, h: Int) = e.setScreen(w, h)
 }
 
 /** LED brightness (fm1core.h FM1P_LED_*) as the faceplate draws it */
@@ -101,10 +118,23 @@ class PanelFeed(host: PanelEngine?) {
     var host: PanelEngine? = host
         private set
 
-    /** the core's screen: one bitmap updated in place; [frames] moves with each new frame */
-    val bitmap: Bitmap = Bitmap.createBitmap(240, 240, Bitmap.Config.ARGB_8888)
-    val image: ImageBitmap = bitmap.asImageBitmap()
+    /** the core's screen: one bitmap updated in place (a new one when a wide-screen firmware's size changes);
+     *  [frames] moves with each new frame */
+    private val square: Bitmap = Bitmap.createBitmap(240, 240, Bitmap.Config.ARGB_8888)
+    private val squareImage: ImageBitmap = square.asImageBitmap()
+    var bitmap: Bitmap = square
+        private set
+    var image: ImageBitmap by mutableStateOf(squareImage)
+        private set
     var frames by mutableIntStateOf(0)
+        private set
+    /** (fb1) the screen's size: 240 x 240, or a wide-screen firmware's (the faceplate lays out for it) */
+    var frameW by mutableIntStateOf(240)
+        private set
+    var frameH by mutableIntStateOf(240)
+        private set
+    /** (fb1) the sizes the firmware offers (best first; empty: 240 x 240 only) */
+    var screens by mutableStateOf<List<IntArray>>(emptyList())
         private set
     val lights = PanelLights()
     val knobs = KnobFeed()
@@ -125,7 +155,11 @@ class PanelFeed(host: PanelEngine?) {
     /** a knob turned (or MASTER moved) by a touch on this screen */
     var onKnobTouched: ((PanelKnob) -> Unit)? = null
 
-    private val rgba: ByteBuffer = ByteBuffer.allocateDirect(240 * 240 * 4).order(ByteOrder.nativeOrder())
+    private val rgba: ByteBuffer = ByteBuffer.allocateDirect(480 * 320 * 4).order(ByteOrder.nativeOrder())
+    private val squareRgba: ByteBuffer by lazy { ByteBuffer.allocateDirect(240 * 240 * 4).order(ByteOrder.nativeOrder()) }
+    private val sizeBuf = IntArray(2)
+    private var screensGen = Int.MIN_VALUE
+    private var asked: Long = -1L
     private val panelBuf = IntArray(56)
     private var panelSeq = 0
     private var previewSeq = 0
@@ -145,6 +179,17 @@ class PanelFeed(host: PanelEngine?) {
         previewSeq = 0
         namesGen = -1
         pickupSeq = null
+        screensGen = Int.MIN_VALUE
+        asked = -1L
+    }
+
+    /** (fb1) the size the view wants shown (FaceplateLayout.pickScreen); sent only when it changed */
+    fun askScreen(w: Int, h: Int) {
+        val k = w.toLong() shl 32 or h.toLong()
+        if (k == asked) return
+        val e = host ?: return
+        asked = k
+        e.setScreen(w, h)
     }
 
     // ---- in (the same path as the FM-1's events)
@@ -268,15 +313,38 @@ class PanelFeed(host: PanelEngine?) {
             if (n != names) names = n
         }
         onTick?.invoke()
+        val sg = h.screensGen
+        if (sg != screensGen) {
+            screensGen = sg
+            val l = h.screens()
+            if (l.size != screens.size || l.indices.any { !l[it].contentEquals(screens[it]) }) screens = l
+        }
         rgba.rewind()
-        val s = h.preview(previewSeq, rgba)
+        val s = h.previewWide(previewSeq, rgba, sizeBuf)
         if (s != previewSeq && s != 0) {
             previewSeq = s
+            val w = sizeBuf[0]
+            val fh = sizeBuf[1]
+            if (w != bitmap.width || fh != bitmap.height) {
+                bitmap = if (w == 240 && fh == 240) square else Bitmap.createBitmap(w, fh, Bitmap.Config.ARGB_8888)
+                image = if (bitmap === square) squareImage else bitmap.asImageBitmap()
+            }
             rgba.rewind()
             bitmap.copyPixelsFromBuffer(rgba)
+            if (w != frameW) frameW = w
+            if (fh != frameH) frameH = fh
             frames++
-            rgba.rewind()
-            onFrame?.invoke(rgba)
+            val cb = onFrame ?: return
+            if (w == 240 && fh == 240) {
+                rgba.rewind()
+                cb(rgba)
+            } else {                                            // (thumbnails stay square: centred on black)
+                squareRgba.rewind()
+                rgba.rewind()
+                FaceplateLayout.squareFrame(rgba, w, fh, squareRgba)
+                squareRgba.rewind()
+                cb(squareRgba)
+            }
         }
     }
 

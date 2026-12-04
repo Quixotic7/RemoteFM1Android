@@ -652,7 +652,7 @@ void MoveLink::testFake(uint32_t now)
 
 // ------------------------------------------------------------------ the core thread ---
 
-void MoveLink::coreTick(uint32_t ms, MoveTarget &t, const uint8_t levels[RFM_MOVE_NLEVELS], uint8_t playGreen,
+bool MoveLink::coreTick(uint32_t ms, MoveTarget &t, const uint8_t levels[RFM_MOVE_NLEVELS], uint8_t playGreen,
                         int master, const uint16_t *lcdBE, uint32_t lcdWrites)
 {
     target_ = &t;
@@ -729,6 +729,7 @@ void MoveLink::coreTick(uint32_t ms, MoveTarget &t, const uint8_t levels[RFM_MOV
         rfm1cs_session_frame(s_, now, lcd_.data());
     }
     publish(false);
+    return rfm1cs_session_status(s_)->state == RFM1CS_CONNECTED;
 }
 
 void MoveLink::coreMidiOut(const uint8_t *msg, int n)

@@ -305,6 +305,7 @@ enum {
     F_FLASH_SYNC, F_STATS, F_UI_INFO,
     F_AUDIO_IN, F_AUDIO_IN_INFO,                        // (optional: ain1, live audio input)
     F_LABELS_EPOCH, F_LABEL,                            // (optional: live panel labels, API.md engine.labels())
+    F_FB, F_FB_RESIZE,                                  // (optional: wide screens, fb1)
     F_N
 };
 const struct {
@@ -319,9 +320,13 @@ const struct {
     {"rfm1_flash_sync", 0, 1}, {"rfm1_stats", 2, 0},         {"rfm1_ui_info", 2, 0},
     {"rfm1_audio_in", 2, 0},   {"rfm1_audio_in_info", 2, 0},
     {"rfm1_labels_epoch", 0, 1}, {"rfm1_label", 1, 1},
+    {"rfm1_fb", 0, 1},         {"rfm1_fb_resize", 2, 1},
 };
 // optional, and with another signature as if absent (ain1's two; the live labels' two, as the web's engine.js)
-bool lenientExport(int f) { return f == F_AUDIO_IN || f == F_AUDIO_IN_INFO || f == F_LABELS_EPOCH || f == F_LABEL; }
+bool lenientExport(int f)
+{
+    return f == F_AUDIO_IN || f == F_AUDIO_IN_INFO || f == F_LABELS_EPOCH || f == F_LABEL || f == F_FB || f == F_FB_RESIZE;
+}
 bool optionalExport(int f) { return f == F_INITIALIZE || lenientExport(f); }
 
 std::string base(const std::string &path)
@@ -402,6 +407,10 @@ struct WasmFile {
     std::vector<std::string> needs, wants;
     int ain = 0;                                // "ain1": 1 in "wants", 2 in "needs"
     FsModes modes;
+    // wide screens: "fb1" in "wants"; the manifest's "screens" (best first, bad entries skipped, [240, 240] added
+    // when missing; empty: none given, the record's max then)
+    bool fb = false;
+    std::vector<std::pair<int, int>> screens;
 };
 
 namespace {
@@ -781,6 +790,25 @@ bool checkFile(WasmFile &f, std::string *err)
     }
     f.ain = std::find(f.needs.begin(), f.needs.end(), "ain1") != f.needs.end() ? 2
           : std::find(f.wants.begin(), f.wants.end(), "ain1") != f.wants.end() ? 1 : 0;
+    // wide screens (remotefm1format docs/CAPABILITIES.md "Wide screens (fb1)"; web engine.js inspect): the first 8
+    // entries of "screens", each [w, h] within the limits and not a repeat; anything else skipped, never refused
+    f.fb = std::find(f.wants.begin(), f.wants.end(), "fb1") != f.wants.end();
+    if (const Json *sc = m.get("screens"); f.fb && sc && sc->t == Json::Arr) {
+        for (size_t i = 0; i < sc->a.size() && i < (size_t)CoreBackend::kFbScreens; i++) {
+            const Json &e = sc->a[i];
+            if (e.t != Json::Arr || e.a.size() != 2 || e.a[0].t != Json::Num || e.a[1].t != Json::Num)
+                continue;
+            const double w = e.a[0].n, h = e.a[1].n;
+            if (!(w >= 0 && w <= 4096 && h >= 0 && h <= 4096) || w != std::floor(w) || h != std::floor(h) ||
+                !CoreBackend::fbSizeOk((int64_t)w, (int64_t)h))
+                continue;
+            const std::pair<int, int> p((int)w, (int)h);
+            if (std::find(f.screens.begin(), f.screens.end(), p) == f.screens.end())
+                f.screens.push_back(p);
+        }
+        if (std::find(f.screens.begin(), f.screens.end(), std::make_pair(240, 240)) == f.screens.end())
+            f.screens.emplace_back(240, 240);
+    }
     if (const Json *fo = m.get("folders")) {
         if (fo->t != Json::Obj)
             return bad("its manifest's \"folders\" is not an object");
@@ -1117,7 +1145,11 @@ public:
             return 1;
         return (int)call(F_BOOT_OPTIONS, (uint32_t)fail, putStr(reason), (uint32_t)stage);
     }
-    void init(int demo) override { call(F_INIT, (uint32_t)demo); }
+    void init(int demo) override
+    {
+        call(F_INIT, (uint32_t)demo);
+        openFb();
+    }
     void tick(uint32_t ms) override { fsApply(); call(F_TICK, ms); }
     void frame() override { fsApply(); call(F_FRAME); }
     void idle() override { fsApply(); call(F_IDLE); }
@@ -1125,6 +1157,50 @@ public:
     // live labels (web/engines/rfm1/engine.js labels()): both exports or none; a label's pointer bounds-checked, read
     // up to 64 bytes, cleaned (cleanLabel)
     uint32_t labels_epoch() override { return fn_[F_LABELS_EPOCH] && fn_[F_LABEL] && !dead_ ? call(F_LABELS_EPOCH) : 0u; }
+    // wide screens (fb1; web engine.js openFb / screenFb / setScreen)
+    int fb_screens(int32_t *wh, int max) const override
+    {
+        int n = 0;
+        for (const auto &p : fbScreens_) {
+            if (n >= max)
+                break;
+            wh[2 * n] = p.first, wh[2 * n + 1] = p.second, n++;
+        }
+        return n;
+    }
+    // rfm1_fb() called again on every read (a firmware may fill its record in that call: Felucca Unleashed 0.39);
+    // a wide picture only with the flag set, the size allowed and within the record's max, the rows in memory
+    bool fb_read(FbFrame *out) override
+    {
+        if (!fbAt_ || dead_)
+            return false;
+        const uint32_t q = call(F_FB);
+        if (dead_)
+            return false;
+        if (inMem(q, FB_SIZE) && word(q) == FB_MAGIC)
+            fbAt_ = q;
+        const uint32_t p = fbAt_;
+        *out = FbFrame{};
+        out->writes = word(p + 32);
+        if (!(word(p + 36) & 1u))
+            return true;
+        const uint32_t w = word(p + 16), h = word(p + 20), stride = word(p + 24), at = word(p + 28);
+        if (!fbSizeOk(w, h) || stride < w || stride > kFbMaxW * 2 || (at & 1u) ||
+            !inMem(at, (stride * (h - 1) + w) * 2))
+            return true;
+        out->wide = true;
+        out->width = w, out->height = h, out->stride = stride;
+        out->px = mem_ + at;
+        return true;
+    }
+    int fb_resize(int w, int h) override
+    {
+        if (!fbAt_ || dead_ ||
+            std::find(fbScreens_.begin(), fbScreens_.end(), std::make_pair(w, h)) == fbScreens_.end())
+            return 0;
+        return call(F_FB_RESIZE, (uint32_t)w, (uint32_t)h) == 1 && !dead_ ? 1 : 0;
+    }
+
     bool label(int which, std::string *out) override
     {
         if (!fn_[F_LABELS_EPOCH] || !fn_[F_LABEL] || dead_ || which < 0 || which >= kLabels)
@@ -1311,6 +1387,47 @@ public:
 
 private:
     bool inMem(uint32_t off, uint32_t n) const { return off && (uint64_t)off + n <= memSize_; }
+    uint32_t word(uint32_t off) const
+    {
+        uint32_t v;
+        std::memcpy(&v, mem_ + off, 4);         // (little-endian, as wasm32)
+        return v;
+    }
+    // the record checked once after init (RFB1, version >= 1, in memory) and the sizes offered: the manifest's within
+    // the record's max, else [max_w, max_h] and [240, 240]; none when only 240 x 240 is left
+    static constexpr uint32_t FB_MAGIC = 0x31424652u, FB_SIZE = 40;
+    void openFb()
+    {
+        fbAt_ = 0;
+        fbScreens_.clear();
+        if (!f_->fb || !fn_[F_FB] || !fn_[F_FB_RESIZE] || dead_)
+            return;
+        const uint32_t p = call(F_FB);
+        if (dead_ || !inMem(p, FB_SIZE) || word(p) != FB_MAGIC || word(p + 4) < 1) {
+            __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "%s: rfm1_fb() gives no RFB1 record: wide screens off",
+                                d_.id.c_str());
+            return;
+        }
+        fbMaxW_ = word(p + 8), fbMaxH_ = word(p + 12);
+        std::vector<std::pair<int, int>> list;
+        if (!f_->screens.empty()) {
+            for (const auto &e : f_->screens)
+                if ((uint32_t)e.first <= fbMaxW_ && (uint32_t)e.second <= fbMaxH_)
+                    list.push_back(e);
+        } else {
+            const int64_t mw = std::min<int64_t>(fbMaxW_, kFbMaxW), mh = std::min<int64_t>(fbMaxH_, kFbMaxH);
+            if (fbSizeOk(mw, mh))
+                list.emplace_back((int)mw, (int)mh);
+            if (!(mw == 240 && mh == 240))
+                list.emplace_back(240, 240);
+        }
+        if (std::find(list.begin(), list.end(), std::make_pair(240, 240)) == list.end())
+            list.emplace_back(240, 240);
+        if (list.size() < 2)
+            return;
+        fbAt_ = p;
+        fbScreens_ = std::move(list);
+    }
     const char *cstr(uint32_t off) const
     {
         if (!off || off >= memSize_)
@@ -1520,6 +1637,8 @@ private:
     uint32_t memSize_ = 0;
     uint32_t desc_ = 0, scratch_ = 0, sStr_ = 0, sWords_ = 0, sAudio_ = 0, sAudioIn_ = 0;
     AudioIn *ain_ = nullptr;                    // (ain1) the engine's input ring
+    uint32_t fbAt_ = 0, fbMaxW_ = 0, fbMaxH_ = 0;   // (fb1) the record, its max size
+    std::vector<std::pair<int, int>> fbScreens_;
     uint32_t ainEpoch_ = 0, ainLat_ = 0;
     int ainLive_ = 0;
     core_w32 w_{};

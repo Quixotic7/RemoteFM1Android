@@ -8,7 +8,8 @@
 //                    and the finger); let go early and it springs back, past a third of the way it peels off and is
 //                    gone, the red square with it. Remembered (ScreenProtector). Only the tab takes touches.
 //   ProtectedDisplay the faceplate's display, and a double tap that shows the display alone
-//   FullDisplay      the display alone: black, square, as large as fits; a double tap or a swipe down closes it
+//   FullDisplay      the display alone: black, square (a wide screen: its shape), as large as fits; a double tap or
+//                    a swipe down closes it
 package com.quixotic7.remotefm1.ui.faceplate
 
 import androidx.compose.animation.core.Animatable
@@ -161,8 +162,8 @@ fun ScreenFilm(geo: FilmGeometry, protector: ScreenProtector, w: Float, h: Float
 
 /** the faceplate's display: a double tap shows the display alone */
 @Composable
-fun ProtectedDisplay(feed: PanelFeed, theme: Theme, size: Float, ui: FaceplateUi, modifier: Modifier = Modifier) {
-    DisplayView(feed, theme, size, modifier.testTag("display").pointerInput(Unit) {
+fun ProtectedDisplay(feed: PanelFeed, theme: Theme, w: Float, h: Float, ui: FaceplateUi, modifier: Modifier = Modifier) {
+    DisplayView(feed, theme, w, h, modifier.testTag("display").pointerInput(Unit) {
         detectTapGestures(onDoubleTap = { ui.displayAlone = true })
     })
 }
@@ -199,11 +200,13 @@ fun FullDisplay(feed: PanelFeed, ui: FaceplateUi) {
             },
         contentAlignment = Alignment.Center,
     ) {
-        val side = min(maxWidth.value, maxHeight.value)
-        Canvas(Modifier.size(side.dp).offset { IntOffset(0, (drag.value * density).roundToInt()) }
+        // (fb1: a wide screen keeps its shape)
+        val r = FaceplateLayout.aloneRect(maxWidth.value, maxHeight.value, feed.frameW, feed.frameH)
+        Canvas(Modifier.size(r.w.dp, r.h.dp).offset { IntOffset(0, (drag.value * density).roundToInt()) }
             .semantics { contentDescription = "FM-1 display" }) {
             feed.frames
-            drawImage(feed.image, IntOffset.Zero, IntSize(240, 240), IntOffset.Zero,
+            val img = feed.image
+            drawImage(img, IntOffset.Zero, IntSize(img.width, img.height), IntOffset.Zero,
                       IntSize(size.width.roundToInt(), size.height.roundToInt()), filterQuality = FilterQuality.None)
         }
     }

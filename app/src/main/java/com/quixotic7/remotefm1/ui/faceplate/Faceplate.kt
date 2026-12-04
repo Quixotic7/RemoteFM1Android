@@ -43,6 +43,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
@@ -54,6 +55,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -71,6 +73,7 @@ import com.quixotic7.remotefm1.ui.theme.Theme
 import com.quixotic7.remotefm1.ui.theme.color
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 
 /**
  * The faceplate filling its space. [kind]: null picks the layout from the size. [chrome]: the status row / grabber
@@ -94,6 +97,12 @@ fun FaceplateView(feed: PanelFeed, ui: FaceplateUi, theme: Theme, chip: PanelChi
         val w = maxWidth.value
         val h = maxHeight.value
         val k = kind ?: FaceplateLayout.Kind.pick(w, h)
+        // (fb1) a wide-screen firmware: the size this view shows best, asked again on every view change
+        if (poll && feed.screens.isNotEmpty()) {
+            val density = LocalDensity.current.density
+            val pick = FaceplateLayout.pickScreen(feed.screens, density) { fw, fh -> screenRoom(ui, k, w, h, fw, fh) }
+            SideEffect { feed.askScreen(pick[0], pick[1]) }
+        }
         if (skin != null) SkinBackground(skin, theme.body.color, wide = w > h)
         // the background: sideways swipes change the view (controls on top take their own touches)
         Box(Modifier.fillMaxSize().swipe { ui.move(it) })
@@ -109,6 +118,20 @@ fun FaceplateView(feed: PanelFeed, ui: FaceplateUi, theme: Theme, chip: PanelChi
             FullDisplay(feed, ui)
         }
     }
+}
+
+/** (fb1) the picture's room across (dp) in the view on screen, laid out for a screen of fw x fh */
+fun screenRoom(ui: FaceplateUi, kind: FaceplateLayout.Kind, w: Float, h: Float, fw: Int, fh: Int): Float {
+    if (ui.displayAlone) return FaceplateLayout.aloneRect(w, h, fw, fh).w
+    val r = when (ui.page) {
+        FaceplateUi.Page.FULL -> FaceplateLayout.full(kind, fw, fh).displayRect(FaceplateLayout.Mapper(kind.ref, PSize(w, h)))
+        FaceplateUi.Page.CONTROLS -> {
+            val c = FaceplateLayout.controls(w > h)
+            FaceplateLayout.controlsDisplayRect(c, FaceplateLayout.Mapper(c.ref, PSize(w, h), uniform = w > 600), fw, fh)
+        }
+        FaceplateUi.Page.SCREEN -> FaceplateLayout.screenRect(w, h, fw, fh)
+    }
+    return FaceplateLayout.innerWidth(r)
 }
 
 /** a sideways swipe (unconsumed touches only): -1 (to the right: the previous) or +1 */
@@ -225,31 +248,47 @@ private fun PageDots(theme: Theme, ui: FaceplateUi, scale: Float, cx: Float, cy:
 private fun FullView(feed: PanelFeed, ui: FaceplateUi, theme: Theme, chip: PanelChip, protector: ScreenProtector,
                      kind: FaceplateLayout.Kind, w: Float, h: Float, chrome: Boolean, onWord: (() -> Unit)?,
                      openSheet: () -> Unit) {
-    val L = FaceplateLayout.full(kind)
+    val L = FaceplateLayout.full(kind, feed.frameW, feed.frameH)
     val m = FaceplateLayout.Mapper(kind.ref, PSize(w, h))
     val s = m.s
+    val dr = L.displayRect(m)
     Box(Modifier.fillMaxSize()) {
         if (chrome && L.status != null) {
             StatusRow(theme, chip, L.status, m, ui.word, onWord, openSheet)
         } else if (chrome && L.grabber != null) {
             val gr = L.grabber
-            Grabber(theme, gr.w * s, 40 * s, gr.h * s, openSheet,
-                    Modifier.centredAt(w / 2, max(22f, m.y(gr.midY)), max(gr.w * s, 88f), max(gr.h * s, 44f)))
+            val gw = max(gr.w * s, 88f)
+            val gh = max(gr.h * s, 44f)
+            val gy = max(22f, m.y(gr.midY))
+            // a wide display can reach the top edge under the grabber: then it sits between KN2 and KN3 (their labels
+            // apart), or over the space right of the display
+            val hits = gy - gh / 2 < dr.y + dr.h && gy + gh / 2 > dr.y && w / 2 + gw / 2 > dr.x && w / 2 - gw / 2 < dr.x + dr.w
+            val kn = L.kn
+            val gx = when {
+                !hits -> w / 2
+                kn is FaceplateLayout.KnRow.Row -> {
+                    val cw = FaceplateLayout.knobCell(kn.knob * s).w
+                    val ledW = kn.led * s
+                    val gap = (kn.width * m.sx - ledW - 4 * cw) / 4
+                    m.x(kn.x) + ledW + 2.5f * gap + 2 * cw
+                }
+                else -> (dr.x + dr.w + w) / 2
+            }
+            Grabber(theme, gr.w * s, 40 * s, gr.h * s, openSheet, Modifier.centredAt(gx, gy, gw, gh))
         }
         KnobGrid(PanelKnob.MAIN, L.main, m, theme, feed)
         val o = L.oct
         OctWell(theme, feed, o.width * m.sx, o.height * m.sy, o.pad * s, o.gap * s, o.radius * s, o.buttonRadius * s,
                 o.font * s, Modifier.place(m.rect(o.x, o.y, o.width, o.height)))
-        val ds = L.displaySize * s
-        val dr = PRect(m.x(L.displayX) + L.displaySize * m.sx / 2 - ds / 2, m.y(L.displayY), ds, ds)
-        ProtectedDisplay(feed, theme, ds, ui, Modifier.place(dr))
+        ProtectedDisplay(feed, theme, dr.w, dr.h, ui, Modifier.place(dr))
         when (val kn = L.kn) {
             is FaceplateLayout.KnRow.Row -> KnRow(m, kn, theme, feed)
             is FaceplateLayout.KnRow.Grid -> KnobGrid(PanelKnob.KN, kn.c, m, theme, feed)
         }
         val b = L.buttons
         ButtonGrid(theme, feed, b.bw * m.sx, b.bh * m.sy, b.gap * s,
-                   Modifier.place(PRect(m.x(b.x), m.y(b.y), 6 * b.bw * m.sx + 5 * b.gap * s + 20, 2 * b.bh * m.sy + b.gap * s + 20)))
+                   Modifier.place(PRect(m.x(b.x), m.y(b.y), b.cols * b.bw * m.sx + (b.cols - 1) * b.gap * s + 20,
+                                        b.rows * b.bh * m.sy + (b.rows - 1) * b.gap * s + 20)), cols = b.cols)
         val kr = m.rect(L.keybed)
         KeybedView(theme, feed, kr.w, kr.h,
                    L.keyWidth?.let { KeybedGeometry.Layout.Scroll(it * m.sx) } ?: KeybedGeometry.Layout.Row,
@@ -257,7 +296,7 @@ private fun FullView(feed: PanelFeed, ui: FaceplateUi, theme: Theme, chip: Panel
         if (chrome && L.pageDots) PageDots(theme, ui, s, w / 2, h - 18 * m.sy - 12)
         // the screen protector: its film over the display, its red tab beside the screen (the wide layouts only)
         if (kind.landscape) {
-            val geo = remember(dr) { FilmGeometry(dr, max(10f, Math.round(ds * 0.09f).toFloat()), FilmGeometry.tab(dr)) }
+            val geo = remember(dr) { FilmGeometry(dr, max(10f, Math.round(min(dr.w, dr.h) * 0.09f).toFloat()), FilmGeometry.tab(dr)) }
             ScreenFilm(geo, protector, w, h)
         }
     }
@@ -312,9 +351,8 @@ private fun ControlsView(feed: PanelFeed, ui: FaceplateUi, theme: Theme, chip: P
             Grabber(theme, gr.w * s, 40 * s, gr.h * s, openSheet,
                     Modifier.centredAt(w / 2, max(22f, m.y(gr.midY)), max(gr.w * s, 88f), max(gr.h * s, 44f)))
         }
-        val ds = L.displaySize * s
-        ProtectedDisplay(feed, theme, ds, ui,
-                         Modifier.place(PRect(m.x(L.displayX) + L.displaySize * m.sx / 2 - ds / 2, m.y(L.displayY), ds, ds)))
+        val dr = FaceplateLayout.controlsDisplayRect(L, m, feed.frameW, feed.frameH)
+        ProtectedDisplay(feed, theme, dr.w, dr.h, ui, Modifier.place(dr))
         // the deck's background: a sideways swipe here changes the deck
         Box(Modifier.place(m.rect(L.deck)).swipe { d -> ui.deck = if (d > 0) FaceplateUi.Deck.KEYS else FaceplateUi.Deck.BUTTONS })
         // the knob row (its gaps swipe the set too)
@@ -401,9 +439,6 @@ private fun ScreenOnlyView(feed: PanelFeed, ui: FaceplateUi, theme: Theme, chip:
     val portrait = h >= w
     val ref = if (portrait) FaceplateLayout.Kind.PHONE_PORTRAIT.ref else FaceplateLayout.Kind.PHONE_LANDSCAPE.ref
     val m = FaceplateLayout.Mapper(ref, PSize(w, h), uniform = true)
-    val margin = 16 * m.s
-    val top = if (portrait) 0f else 22f
-    val side = max(40f, minOf(w - 2 * margin, h - 2 * margin - 2 * top))
     Box(Modifier.fillMaxSize()) {
         if (chrome) {
             if (portrait && w < 600) {
@@ -415,6 +450,7 @@ private fun ScreenOnlyView(feed: PanelFeed, ui: FaceplateUi, theme: Theme, chip:
                 Grabber(theme, 88f, 40f, 20f, openSheet, Modifier.centredAt(w / 2, 22f, 88f, 44f))
             }
         }
-        ProtectedDisplay(feed, theme, side, ui, Modifier.centredAt(w / 2, h / 2, side, side))
+        val r = FaceplateLayout.screenRect(w, h, feed.frameW, feed.frameH)   // (fb1: a wide screen's shape)
+        ProtectedDisplay(feed, theme, r.w, r.h, ui, Modifier.place(r))
     }
 }

@@ -5,8 +5,10 @@
 // a single-producer single-consumer queue and a triple buffer (the same as RemoteLink's and fm1remote's engine.h),
 // and how an engine reaches an rfmc_t's link.
 #pragma once
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 
@@ -93,6 +95,28 @@ inline void lcdToRGBA(const uint16_t *lcd, uint8_t *rgba, uint32_t pixels)
         rgba[1] = (uint8_t)(g << 2 | g >> 4);
         rgba[2] = (uint8_t)(b << 3 | b >> 2);
         rgba[3] = 255;
+    }
+}
+
+// (fb1) a wide screen's picture for whatever takes 240 x 240 (the user's FM-1, the Move, thumbnails): scaled to fit,
+// nearest neighbour, centred on black (the website's panel.js squareFrame). src: w x h pixels, rows `stride` apart;
+// pixels copied as they are (big-endian stays big-endian); out: 240 x 240
+inline void fbSquare(const uint16_t *src, uint32_t w, uint32_t h, uint32_t stride, uint16_t *out)
+{
+    constexpr uint32_t S = 240;
+    for (uint32_t i = 0; i < S * S; i++)
+        out[i] = 0;
+    if (!w || !h)
+        return;
+    const double k = std::min((double)S / w, (double)S / h);
+    const uint32_t sw = (uint32_t)std::lround(w * k), sh = (uint32_t)std::lround(h * k);
+    const uint32_t x0 = (S - sw) >> 1, y0 = (S - sh) >> 1;
+    for (uint32_t y = 0; y < sh; y++) {
+        const uint32_t sy = std::min(h - 1, (uint32_t)std::floor((y + 0.5) / k));
+        const uint16_t *row = src + (size_t)sy * stride;
+        uint16_t *o = out + (size_t)(y0 + y) * S + x0;
+        for (uint32_t x = 0; x < sw; x++)
+            o[x] = row[std::min(w - 1, (uint32_t)std::floor((x + 0.5) / k))];
     }
 }
 
