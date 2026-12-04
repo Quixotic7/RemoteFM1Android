@@ -388,16 +388,20 @@ fun SheetStepper(title: String, value: Int, range: IntRange, divider: Boolean = 
 /** a sub-page of the sheet: "‹ back" and a title, then its content (scrolls) */
 @Composable
 fun SheetPage(title: String, backTitle: String = "Controls", back: () -> Unit, scroll: ScrollState = rememberScrollState(),
-              content: @Composable ColumnScope.() -> Unit) {
+              trailing: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.height(44.dp).clickable { back() }.testTag("sheet-back"), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Glyph("left", Palette.sheetMuted2, 15)
             Text(backTitle, style = ui(15, 600, Palette.sheetMuted2))
         }
-        Text(title, Modifier.padding(bottom = 6.dp).testTag("sheet-title"),
-             style = TextStyle(fontFamily = RfmFonts.title, fontWeight = FontWeight.Bold, fontSize = 20.sp,
-                               letterSpacing = (-0.4).sp, color = Palette.sheetText))
+        // (a header button, e.g. the Firmware page's dice, at the title row's end)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f).padding(bottom = 6.dp).testTag("sheet-title"),
+                 style = TextStyle(fontFamily = RfmFonts.title, fontWeight = FontWeight.Bold, fontSize = 20.sp,
+                                   letterSpacing = (-0.4).sp, color = Palette.sheetText))
+            trailing?.invoke()
+        }
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(bottom = 12.dp), content = content)
     }
 }
