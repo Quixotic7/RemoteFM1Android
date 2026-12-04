@@ -258,9 +258,9 @@ class AppModel private constructor(private val ctx: Context, val options: Launch
         val src = when (options.source) {
             "tablet" -> Source.TABLET
             "fm1" -> Source.FM1
-            else -> if (prefs.getString(KEY_SOURCE, "fm1") == "tablet") Source.TABLET else Source.FM1
+            else -> startSource(prefs.getString(KEY_SOURCE, null), fw.flashDir)
         }
-        useSource(src)
+        useSource(src)                                      // (saved: the choice stays)
         val m = when (options.mode) {
             "core" -> Mode.CORE
             "pattern" -> Mode.PATTERN
@@ -855,6 +855,16 @@ class AppModel private constructor(private val ctx: Context, val options: Launch
             instance ?: synchronized(this) { instance ?: AppModel(ctx.applicationContext, options).also { instance = it } }
 
         fun peek(): AppModel? = instance
+
+        /**
+         * (iOS 567dc7f) where the firmware runs at launch: the saved choice; with none, My FM-1 for an install that has
+         * played before (a firmware's flash saved in [flashDir]) and This tablet for a new one, so it plays without an FM-1
+         */
+        fun startSource(saved: String?, flashDir: File): Source = when (saved) {
+            "tablet" -> Source.TABLET
+            "fm1" -> Source.FM1
+            else -> if (flashDir.listFiles()?.any { it.name.endsWith(".bin") } == true) Source.FM1 else Source.TABLET
+        }
 
         /** the core to select: [wanted] if this build has it, else the first of [ORDER] it has (iOS CorePlayer.pick) */
         fun pick(wanted: String?, ids: List<String>): String? =
