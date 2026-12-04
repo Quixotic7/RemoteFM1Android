@@ -249,6 +249,9 @@ public:
     int32_t knob_target(int r) override { return in_->knob_target(r); }
     uint32_t labels_epoch() override { return in_->labels_epoch(); }
     bool label(int w, std::string *out) override { return in_->label(w, out); }
+    int fb_screens(int32_t *wh, int max) const override { return in_->fb_screens(wh, max); }
+    bool fb_read(FbFrame *out) override { return in_->fb_read(out); }
+    int fb_resize(int w, int h) override { return in_->fb_resize(w, h); }
     uint32_t param_count() const override { return in_->param_count(); }
     const CoreParam *param(uint32_t i) const override { return in_->param(i); }
     bool param_get(uint32_t i, int32_t *v) override { return in_->param_get(i, v); }

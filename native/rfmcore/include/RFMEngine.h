@@ -296,6 +296,31 @@ void rfme_test_slowdown(rfme_t *e, float factor);
 // the LCD last published (any thread but the clock's): if its number differs from `have`, copied as RGBA8888
 // (240 x 240 x 4) into rgba; returns its number (0: none yet)
 uint32_t rfme_preview(rfme_t *e, uint32_t have, uint8_t *rgba);
+
+// ---- wide screens ("fb1": remotefm1format docs/CAPABILITIES.md "Wide screens (fb1)"). An .rfm1 may draw a screen
+// wider than 240 x 240 (up to 480 x 320) when the host asks. rfme_preview always gives 240 x 240 (a wide frame scaled
+// to fit, centred on black: thumbnails, Diagnostics); the faceplate reads rfme_preview_wide.
+// (any thread but the clock's) the frame last published at its own size: if its number differs from `have` and it
+// fits in cap bytes, copied as RGBA8888 (w x h x 4) into rgba; *w, *h its size (240 x 240 before any); its number
+uint32_t rfme_preview_wide(rfme_t *e, uint32_t have, uint8_t *rgba, uint32_t cap, uint32_t *w, uint32_t *h);
+// (any thread) the sizes the running firmware offers, best first, 240 x 240 among them: up to max pairs into wh
+// (w, h, w, h ...); returns how many it has (0: 240 x 240 only). rfme_screens_gen moves when they may have changed
+// (a load, a boot, a power cycle: the firmware is back at 240 x 240)
+uint32_t rfme_screens(rfme_t *e, int32_t *wh, uint32_t max);
+uint32_t rfme_screens_gen(rfme_t *e);
+// (any thread) the size the host wants shown (one of rfme_screens; 0, 0: 240 x 240). The clock asks the firmware
+// between two calls; while the user's FM-1 or the Move mirrors the screen it asks 240 x 240 instead, and wide frames
+// that still come are scaled into 240 x 240 for them. Kept across loads (asked again of each new firmware)
+void rfme_set_screen(rfme_t *e, uint32_t w, uint32_t h);
+typedef struct {
+    uint32_t width, height;     // the size last published
+    uint32_t asked_w, asked_h;  // the size last asked of the firmware (240 x 240 after a boot)
+    uint32_t resizes, refused;  // rfm1_fb_resize answers 1 / anything else (a size not offered counts as refused)
+    int mirror;                 // 1: an FM-1 or a Move mirrors the screen (240 x 240 asked)
+} rfme_screen_t;
+void rfme_screen_status(rfme_t *e, rfme_screen_t *out);
+// (tests) as if a mirror took the screen
+void rfme_test_fb_mirror(rfme_t *e, int on);
 // (RFME_CLOCK_CALLER or NONE) FNV-1a of the core's LCD as it is now
 uint32_t rfme_lcd_hash(rfme_t *e);
 

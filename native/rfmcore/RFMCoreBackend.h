@@ -195,6 +195,31 @@ public:
     // the web engines' cleanLabel (common/shared.js) on a C string: nullptr -> false
     static bool cleanLabel(const char *s, size_t max, std::string *out);
 
+    // ---- wide screens ("fb1": remotefm1format docs/CAPABILITIES.md "Wide screens (fb1)"; the website's
+    // engines/rfm1/engine.js openFb / screenFb / setScreen). An .rfm1 that wants fb1 and exports rfm1_fb and
+    // rfm1_fb_resize; a native core has none.
+    static constexpr int kFbScreens = 8;
+    static constexpr uint32_t kFbMaxW = 480, kFbMaxH = 320;
+    // what the screen shows now: wide (the record's flag bit 0 set and checked): width x height RGB565 pixels,
+    // big-endian, rows `stride` pixels apart at px (valid until the next call into the firmware); else the panel's lcd
+    struct FbFrame {
+        bool wide = false;
+        uint32_t width = FM1P_LCD_W, height = FM1P_LCD_H, stride = FM1P_LCD_W, writes = 0;
+        const uint8_t *px = nullptr;
+    };
+    // (any thread, fixed after init) the sizes the host may ask for, best first, [240, 240] among them: n pairs into
+    // wh (w, h, w, h ...), at most max; 0: none (240 x 240 only)
+    virtual int fb_screens(int32_t * /*wh*/, int /*max*/) const { return 0; }
+    // (the clock's thread) a fresh rfm1_fb() call and its record read; false: no wide screens
+    virtual bool fb_read(FbFrame * /*out*/) { return false; }
+    // (the clock's thread, between calls) rfm1_fb_resize with one of fb_screens: 1 done, 0 refused (or not offered)
+    virtual int fb_resize(int /*w*/, int /*h*/) { return 0; }
+    // is (w, h) a size the format allows: 240..480 wide, 240..320 high, no taller than wide
+    static bool fbSizeOk(int64_t w, int64_t h)
+    {
+        return w >= FM1P_LCD_W && w <= (int64_t)kFbMaxW && h >= FM1P_LCD_H && h <= (int64_t)kFbMaxH && h <= w;
+    }
+
     // ---- the Tier 2 parameter map (the clock's thread; a Wasm core: none in .rfm1 version 1, nor knob_target or
     // param_epoch: its knobs are relative host parameters and its Tier 2 slots unused)
     virtual uint32_t param_count() const { return 0; }

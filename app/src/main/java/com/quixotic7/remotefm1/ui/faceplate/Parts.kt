@@ -129,32 +129,40 @@ private fun rnd(v: Float) = Math.round(v).toFloat()
 
 // ---------------------------------------------------------------- 5.1 Display
 
-/** the bezel and the core's 240 x 240 framebuffer, nearest-neighbour, snapped to whole device pixels when that keeps
- *  at least 92 % of the room */
+/** the bezel and the core's framebuffer (240 x 240; a wide-screen firmware's: the same bezel as a w x h rectangle, the
+ *  website's panel.js drawDisplay), nearest-neighbour, snapped to whole device pixels when that keeps at least 92 % of
+ *  the room */
 @Composable
-fun DisplayView(feed: PanelFeed, theme: Theme, size: Float, modifier: Modifier = Modifier) {
+fun DisplayView(feed: PanelFeed, theme: Theme, w: Float, h: Float = w, modifier: Modifier = Modifier) {
     val density = LocalDensity.current.density
-    Canvas(modifier.size(size.dp).semantics { contentDescription = "FM-1 display" }) {
-        val px = this.size.width
-        val u = px / size                                       // px per dp
-        val pad = max(6f, rnd(size * 0.045f))
-        val br = max(10f, rnd(size * 0.09f))
-        val lr = max(4f, rnd(size * 0.035f))
-        val inner = size - 2 * pad
-        val k = floor(inner * density / 240)
-        val snapped = if (k >= 1 && k * 240 / density >= inner * 0.92f) k * 240 / density else inner
-        drawRoundRect(Color.Black.copy(alpha = 0.25f), Offset(0f, 4 * u), Size(px, px), CornerRadius(br * u))
-        drawRoundRect(theme.bezel.color, Offset.Zero, Size(px, px), CornerRadius(br * u))
-        val s = snapped * u
-        val o = (px - s) / 2
-        val clip = Path().apply { addRoundRect(RoundRect(o, o, o + s, o + s, CornerRadius(lr * snapped / inner * u))) }
+    Canvas(modifier.size(w.dp, h.dp).semantics { contentDescription = "FM-1 display" }) {
+        val pw = this.size.width
+        val ph = this.size.height
+        val u = pw / w                                          // px per dp
+        val m = min(w, h)
+        val pad = max(6f, rnd(m * 0.045f))
+        val br = max(10f, rnd(m * 0.09f))
+        val lr = max(4f, rnd(m * 0.035f))
         feed.frames                                             // (redrawn on each frame)
+        val img = feed.image
+        val lw = img.width
+        val lh = img.height
+        val f = min((w - 2 * pad) * density / lw, (h - 2 * pad) * density / lh)   // device px per firmware px
+        val k = floor(f)
+        val sc = if (k >= 1 && k >= f * 0.92f) k else f
+        drawRoundRect(Color.Black.copy(alpha = 0.25f), Offset(0f, 4 * u), Size(pw, ph), CornerRadius(br * u))
+        drawRoundRect(theme.bezel.color, Offset.Zero, Size(pw, ph), CornerRadius(br * u))
+        val sw = lw * sc / density * u
+        val sh = lh * sc / density * u
+        val ox = (pw - sw) / 2
+        val oy = (ph - sh) / 2
+        val clip = Path().apply { addRoundRect(RoundRect(ox, oy, ox + sw, oy + sh, CornerRadius(lr * sc / f * u))) }
         clipPath(clip) {
-            drawRect(Color.Black, Offset(o, o), Size(s, s))
-            drawImage(feed.image, srcOffset = androidx.compose.ui.unit.IntOffset.Zero,
-                      srcSize = androidx.compose.ui.unit.IntSize(240, 240),
-                      dstOffset = androidx.compose.ui.unit.IntOffset(o.roundToInt(), o.roundToInt()),
-                      dstSize = androidx.compose.ui.unit.IntSize(s.roundToInt(), s.roundToInt()),
+            drawRect(Color.Black, Offset(ox, oy), Size(sw, sh))
+            drawImage(img, srcOffset = androidx.compose.ui.unit.IntOffset.Zero,
+                      srcSize = androidx.compose.ui.unit.IntSize(lw, lh),
+                      dstOffset = androidx.compose.ui.unit.IntOffset(ox.roundToInt(), oy.roundToInt()),
+                      dstSize = androidx.compose.ui.unit.IntSize(sw.roundToInt(), sh.roundToInt()),
                       filterQuality = FilterQuality.None)
         }
     }
@@ -360,18 +368,21 @@ private fun ButtonLegend(label: PanelLabel, theme: Theme, feed: PanelFeed, ic: F
 
 /** the 6 x 2 grid in its well (Buttons.dc.html); its size is [FaceplateLayout.Buttons.size]'s */
 @Composable
-fun ButtonGrid(theme: Theme, feed: PanelFeed, bw: Float, bh: Float, gap: Float, modifier: Modifier = Modifier) {
+fun ButtonGrid(theme: Theme, feed: PanelFeed, bw: Float, bh: Float, gap: Float, modifier: Modifier = Modifier,
+               cols: Int = 6) {
     val radius = rnd(bh * 0.24f)
     val font = max(10f, rnd(bh * 0.26f))
     val wellR = rnd(bh * 0.34f) + 6
-    Box(modifier.size((6 * bw + 5 * gap + 20).dp, (2 * bh + gap + 20).dp)
+    val rows = 12 / cols                                    // (6 x 2; a wide screen on a tablet upright: 3 x 4)
+    Box(modifier.size((cols * bw + (cols - 1) * gap + 20).dp, (rows * bh + (rows - 1) * gap + 20).dp)
         .drawBehind { well(theme.bed.color, wellR * density) }) {
-        for (r in 0..1) for (i in 0..5) {
-            val l = PanelLabel.GRID[r * 6 + i]
+        for (r in 0 until rows) for (i in 0 until cols) {
+            val l = PanelLabel.GRID[r * cols + i]
             val x = 10 + i * (bw + gap)
             val y = 10 + r * (bh + gap)
             PanelButton(l, theme, feed, bw, bh, radius, font, modifier = Modifier.offset(x.dp, y.dp))
-            if (feed.names.isRenamed(l)) {
+            // (the printed name: above the top row, below the bottom one; none between)
+            if (feed.names.isRenamed(l) && (r == 0 || r == rows - 1)) {
                 // the printed name small above the top row / below the bottom row (in the well's margin)
                 BasicText(l.legend, Modifier.offset(x.dp, (if (r == 0) y - 9 else y + bh).dp).width(bw.dp).height(9.dp)
                     .wrapContentSize(Alignment.Center),

@@ -123,7 +123,8 @@ public:
     void fwSetLevel(int slot, int level);
 
     // ---- the core thread (RFMEngine)
-    void coreTick(uint32_t ms, MoveTarget &t, const uint8_t levels[RFM_MOVE_NLEVELS], uint8_t playGreen,
+    // returns: a session is connected (the Move shows the FM-1's screen: a wide-screen firmware is asked for 240 x 240)
+    bool coreTick(uint32_t ms, MoveTarget &t, const uint8_t levels[RFM_MOVE_NLEVELS], uint8_t playGreen,
                   int master, const uint16_t *lcdBE, uint32_t lcdWrites);
     void coreMidiOut(const uint8_t *msg, int n);                       // the firmware's MIDI out (realtime, F2)
     // the end of a render chunk: n frames at ring position pos (L, R: the ring's), Sample's take cut out of it and

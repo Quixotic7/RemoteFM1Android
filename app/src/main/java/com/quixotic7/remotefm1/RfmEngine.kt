@@ -162,6 +162,30 @@ class RfmEngine(link: RfmLink? = null) : AutoCloseable {
     /** The LCD (240 x 240 RGBA) into the direct buffer [rgba] when it changed since [have]; returns its number. */
     fun previewDirect(have: Int, rgba: java.nio.ByteBuffer): Int = nativePreviewDirect(handle, have, rgba)
 
+    // ---- (fb1) wide screens: remotefm1format docs/CAPABILITIES.md "Wide screens (fb1)"
+    /** The frame at its own size (RGBA, up to 480 x 320) into the direct buffer [rgba] when it changed since [have];
+     *  [size] gets its width and height; returns its number. */
+    fun previewWide(have: Int, rgba: java.nio.ByteBuffer, size: IntArray): Int = nativePreviewWide(handle, have, rgba, size)
+
+    /** The sizes the running firmware offers ([w, h] pairs, best first, 240 x 240 among them); empty: 240 x 240 only. */
+    fun screens(): List<IntArray> {
+        val buf = IntArray(16)
+        val n = nativeScreens(handle, buf).coerceAtMost(8)
+        return List(n) { intArrayOf(buf[2 * it], buf[2 * it + 1]) }
+    }
+
+    /** Moves when [screens] may have changed (a load, a boot, a power cycle). */
+    val screensGen: Int get() = nativeScreensGen(handle)
+
+    /** The size to show (one of [screens]; 240 x 240 while the user's FM-1 or the Move mirrors: the engine's own). */
+    fun setScreen(w: Int, h: Int) = nativeSetScreen(handle, w, h)
+
+    /** width, height (last published), asked w, asked h, resizes, refused, mirror (1). */
+    fun screenStatus(): IntArray = IntArray(7).also { nativeScreenStatus(handle, it) }
+
+    /** Tests: as if the user's FM-1 or the Move mirrored the screen. */
+    fun testFbMirror(on: Boolean) = nativeTestFbMirror(handle, on)
+
     /** rfme_panel into [out] (56 ints, PanelFeed's layout); returns its seq (0: none yet). */
     fun panel(out: IntArray): Int = nativePanel(handle, out)
 
@@ -342,6 +366,12 @@ class RfmEngine(link: RfmLink? = null) : AutoCloseable {
         @JvmStatic private external fun nativeClockSwap(h: Long, from: Int, to: Int): Boolean
         @JvmStatic private external fun nativeTestAudioHang(h: Long, closeMs: Int, openMs: Int)
         @JvmStatic private external fun nativePreviewDirect(h: Long, have: Int, rgba: java.nio.ByteBuffer): Int
+        @JvmStatic private external fun nativePreviewWide(h: Long, have: Int, rgba: java.nio.ByteBuffer, size: IntArray): Int
+        @JvmStatic private external fun nativeScreens(h: Long, out: IntArray): Int
+        @JvmStatic private external fun nativeScreensGen(h: Long): Int
+        @JvmStatic private external fun nativeSetScreen(h: Long, w: Int, h2: Int)
+        @JvmStatic private external fun nativeScreenStatus(h: Long, out: IntArray)
+        @JvmStatic private external fun nativeTestFbMirror(h: Long, on: Boolean)
         @JvmStatic private external fun nativePanel(h: Long, out: IntArray): Int
         @JvmStatic private external fun nativeButtonNamesGen(h: Long): Int
         @JvmStatic private external fun nativeButtonNames(h: Long): String
