@@ -50,6 +50,8 @@ data class UiLaunch(
     val openReader: Boolean = false,    // (G, iOS -openreader) the screen reader open
     val modeSource: String? = null,     // (A6) the mode page's mapping (a source id)
     val updateNotice: Boolean = false,  // (F, iOS -updatenotice) the launch notice shown anyway, its dismissal ignored
+    val roulette: Boolean = false,      // the Firmware page's roulette open
+    val rouletteSpin: Boolean = false,  // (debug) and one spin once it shows (screenshots)
 ) {
     companion object {
         fun from(b: Bundle?): UiLaunch {
@@ -68,7 +70,7 @@ data class UiLaunch(
                 installDemo = demo("installdemo"), cartDemo = demoFlag("cartdemo"), fm1Prompt = demo("fm1prompt"),
                 learn = flag("learn"), learnPick = s("learnpick"), demoMap = demoFlag("demomap"), sheetScroll = s("sheetscroll"),
                 openManager = flag("openmanager"), openReader = flag("openreader"), modeSource = s("modesource"),
-                updateNotice = flag("updatenotice"),
+                updateNotice = flag("updatenotice"), roulette = flag("roulette"), rouletteSpin = demoFlag("roulettespin"),
             )
         }
     }
@@ -139,6 +141,8 @@ class AppUi(ctx: Context, val model: AppModel, val launch: UiLaunch) {
     var cartReplaceSlot: Int? = null
     /** (dc771c8) where the cartridge page goes back to: Settings, or Firmware when opened as RemoteFM1's editor */
     var cartBackTitle by mutableStateOf("Settings")
+    /** the Firmware page's roulette (the dice in its header) */
+    val roulette = RouletteUi(ctx, launch.roulette || launch.rouletteSpin).also { it.spinOnLaunch = launch.rouletteSpin }
 
     init {
         model.engine.setButtonNames(buttonNames)

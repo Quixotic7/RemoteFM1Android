@@ -83,6 +83,8 @@ data class AvailableFirmware(
     var downloads: List<Download> = emptyList(),    // the same version from each feed, the first tried first
     /** (the RemoteFM1FW releases) when this version was first released; null: not known */
     var released: Instant? = null,
+    /** (the site catalog's rfm1.ain) the firmware's audio input: "", "wants" or "needs" (roulette leaves "needs" out) */
+    var ain: String = "",
 ) {
     data class Download(
         val url: String,
@@ -124,6 +126,7 @@ data class AvailableFirmware(
         if (sourceURL.isEmpty()) sourceURL = if (sameVersion || o.repo.isEmpty()) o.sourceURL else "https://github.com/${o.repo}"
         if (sameVersion && o.beta) beta = true
         if (o.virtual) virtual = true
+        if (ain.isEmpty()) ain = o.ain
     }
 
     /** RemoteFM1FW's catalog entry's card text, image, editor and port over what another feed said */
@@ -156,7 +159,7 @@ data class AvailableFirmware(
         "id" to id, "name" to name, "version" to version, "author" to author, "category" to category, "summary" to summary,
         "about" to about, "license" to license, "sourceURL" to sourceURL, "site" to site, "editor" to editor, "image" to image,
         "port" to port, "repo" to repo, "beta" to beta, "isVirtual" to virtual, "downloads" to downloads.map { it.toMap() },
-    ).also { m -> released?.let { m["released"] = it.toString() } }
+    ).also { m -> released?.let { m["released"] = it.toString() }; if (ain.isNotEmpty()) m["ain"] = ain }
 
     companion object {
         /** "coralflower" -> "Coralflower" */
@@ -172,7 +175,7 @@ data class AvailableFirmware(
                 repo = m.str("repo") ?: "", beta = m.bool("beta") ?: false,
                 virtual = m.bool("isVirtual") ?: m.bool("virtual") ?: false,      // (iOS's name; "virtual": an older Android cache)
                 downloads = m["downloads"].arr()?.mapNotNull { Download.fromMap(it.obj()) } ?: emptyList(),
-                released = m.str("released")?.let { runCatching { Instant.parse(it) }.getOrNull() })
+                released = m.str("released")?.let { runCatching { Instant.parse(it) }.getOrNull() }, ain = m.str("ain") ?: "")
         }
     }
 }
@@ -232,7 +235,7 @@ data class FeedSnapshot(
                             author = f.authorFull ?: f.author ?: "", category = f.category ?: "", summary = f.tag ?: "",
                             about = f.what ?: f.blurb ?: "", license = f.license ?: "", sourceURL = f.source ?: "",
                             site = f.site ?: "", editor = f.editor ?: "", repo = f.repo ?: "", beta = f.beta ?: false,
-                            virtual = f.virtual == true || f.rfm1?.virtual == true)
+                            virtual = f.virtual == true || f.rfm1?.virtual == true, ain = f.rfm1?.ain ?: "")
                         details[f.id] = e.copy()
                         val r = f.rfm1 ?: continue
                         val path = r.url ?: r.file ?: continue
@@ -431,7 +434,7 @@ private class SiteItem(
     val virtual: Boolean? = null,
 ) {
     class Rfm1(val file: String?, val url: String?, val sha256: String?, val version: String?, val fileName: String?,
-               val size: Long?, val authors: List<String>?, val virtual: Boolean? = null)
+               val size: Long?, val authors: List<String>?, val virtual: Boolean? = null, val ain: String? = null)
 
     companion object {
         fun of(m: Map<String, Any?>?): SiteItem? {
@@ -440,7 +443,7 @@ private class SiteItem(
                 val o = v.obj() ?: throw WrongType("rfm1")
                 Rfm1(o.optStr("file"), o.optStr("url"), o.optStr("sha256"), o.optStr("version"), o.optStr("fileName"),
                     o.optInt("size"), o["authors"]?.let { a -> a.arr()?.map { it as? String ?: throw WrongType("authors") } ?: throw WrongType("authors") },
-                    o.optBool("virtual"))
+                    o.optBool("virtual"), o.optStr("ain"))
             }
             return SiteItem(m.str("id") ?: return null, m.optStr("name"), m.optStr("version"), m.optStr("author"),
                 m.optStr("authorFull"), m.optStr("category"), m.optStr("tag"), m.optStr("what"), m.optStr("blurb"),

@@ -220,8 +220,10 @@ private fun FirmwarePage(a: AppUi) {
     val builtIn = all.filter { !it.imported }
     val imported = all.filter { it.imported }
     val c = a.current
-    SheetPage(c?.name ?: "Firmware", back = { a.page = null }) {
+    SheetPage(c?.name ?: "Firmware", back = { a.page = null }, trailing = { RouletteHeaderButton(a) }) {
         androidx.compose.runtime.SideEffect { Recompositions.firmwarePage++ }
+        // the roulette, brought up by the dice in the header
+        androidx.compose.animation.AnimatedVisibility(a.roulette.open) { RoulettePanel(a) }
         if (c != null) {
             FirmwareInfoCard(a, c)
             SheetNote("${c.version}${if (c.imported) " · imported" else " · built in"}${if (a.running) " · running" else ""}")
