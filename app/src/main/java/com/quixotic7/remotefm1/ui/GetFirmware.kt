@@ -11,6 +11,21 @@
 package com.quixotic7.remotefm1.ui
 
 import android.content.Context
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -76,12 +91,20 @@ class FirmwareListPrefs(ctx: Context) {
     var usedGen by mutableStateOf(0)
         private set
 
+    /** (iOS 498b969) the Firmware page shows only imported firmware (the owner, 2026-12-03: straight to the ones you added) */
+    var hideBuiltIn by mutableStateOf(prefs.getBoolean(HIDE_BUILT_IN_KEY, false))
+        private set
+    /** (iOS 5c1c5ee) the Firmware page's search box (not kept between launches) */
+    var query by mutableStateOf("")
+
     fun sort(s: FirmwareListing.Sort) { sort = s; prefs.edit().putString(FirmwareListing.SORT_KEY, s.raw).apply() }
     fun filter(f: String) { filter = f; prefs.edit().putString(FILTER_KEY, f).apply() }
+    fun hideBuiltIn(on: Boolean) { hideBuiltIn = on; prefs.edit().putBoolean(HIDE_BUILT_IN_KEY, on).apply() }
     fun picked() { usedGen++ }
 
     companion object {
         const val FILTER_KEY = "getfirmware.filter"
+        const val HIDE_BUILT_IN_KEY = "firmware.hideBuiltIn"
         @Volatile private var shared: FirmwareListPrefs? = null
         fun of(ctx: Context): FirmwareListPrefs = shared ?: synchronized(this) {
             shared ?: FirmwareListPrefs(ctx.applicationContext).also { shared = it }
@@ -110,6 +133,50 @@ fun <T> ChipPicker(options: List<Pair<T, String>>, selected: T, tag: String = "c
                 .then(if (on) Modifier else Modifier.border(1.dp, Palette.sheetBorder, RoundedCornerShape(50)))
                 .clickable { pick(v) }.testTag("$tag-$v").padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
                 Text(t, style = ui(13, 700, if (on) Palette.sheetBackground else Palette.sheetText))
+            }
+        }
+    }
+}
+
+/**
+ * (iOS 5c1c5ee, 498b969) a firmware search box (the Firmware page, under its sort chips; Get firmware): a capsule like
+ * the chips, a magnifying glass, the text, and a clear button while it holds any. [scroll]: the sheet page's, which it
+ * scrolls to put itself at the top when it takes the focus, so the results show between it and the keyboard (it
+ * must be a direct child of the page's column)
+ */
+@Composable
+fun FirmwareSearchField(text: String, set: (String) -> Unit, prompt: String = "Search firmware", scroll: ScrollState? = null,
+                        tag: String = "firmware-search", modifier: Modifier = Modifier) {
+    var focused by remember { mutableStateOf(false) }
+    var top by remember { mutableIntStateOf(0) }
+    val keys = LocalSoftwareKeyboardController.current
+    LaunchedEffect(focused) {
+        if (focused && scroll != null) {
+            delay(250)                                          // (the keyboard on its way: the page's padding for it)
+            scroll.animateScrollTo(top)
+        }
+    }
+    Row(modifier.fillMaxWidth().onGloballyPositioned { top = it.positionInParent().y.toInt() }.height(38.dp)
+        .clip(RoundedCornerShape(50)).background(Palette.sheetSurface)
+        .border(1.dp, if (focused) Palette.sheetAccent else Palette.sheetBorder, RoundedCornerShape(50))
+        .padding(start = 12.dp, end = if (text.isEmpty()) 12.dp else 2.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Glyph("search", Palette.sheetMuted, 14)
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (text.isEmpty()) Text(prompt, style = ui(15, 600, Palette.sheetMuted), maxLines = 1)
+            BasicTextField(text, set, Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.testTag(tag)
+                .semantics { contentDescription = prompt },
+                           textStyle = ui(15, 600), singleLine = true, cursorBrush = SolidColor(Palette.sheetAccent),
+                           keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false,
+                                                             imeAction = ImeAction.Search),
+                           keyboardActions = KeyboardActions(onSearch = { keys?.hide() }))
+        }
+        if (text.isNotEmpty()) {
+            Box(Modifier.size(32.dp, 36.dp).clickable { set("") }.semantics { contentDescription = "Clear search" }
+                .testTag("$tag-clear"), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(18.dp).clip(RoundedCornerShape(50)).background(Palette.sheetMuted), contentAlignment = Alignment.Center) {
+                    Glyph("x", Palette.sheetSurface, 9)
+                }
             }
         }
     }
@@ -151,6 +218,7 @@ internal fun GetFirmwarePages(a: AppUi, back: () -> Unit) {
     val fw = a.model.fw
     val store = fw.store
     var open by remember { mutableStateOf<String?>(null) }
+    var query by remember { mutableStateOf("") }                    // (the search box; kept while a firmware's page is open)
     LaunchedEffect(Unit) {
         fw.pageOpened()
         store.loadVersionsAsync()                                   // (the release dates: Recently updated)
@@ -201,7 +269,11 @@ internal fun GetFirmwarePages(a: AppUi, back: () -> Unit) {
         else -> all
     }
     val updates = all.filter { store.state(it) is InstallState.Update }
-    SheetPage("Get firmware", "Firmware", back = back) {
+    // (iOS 498b969) the search box: name, id, author, category
+    val q = query.trim()
+    val shown = list.filter { FirmwareListing.matches(listOf(it.displayName, it.id, it.author, it.category), q) }
+    val scroll = rememberScrollState()
+    SheetPage("Get firmware", "Firmware", back = back, scroll = scroll) {
         // (every update in one go, one after another: each the same install as its own Update button)
         val u = updating
         if (updates.isNotEmpty() || u != null) {
@@ -217,16 +289,19 @@ internal fun GetFirmwarePages(a: AppUi, back: () -> Unit) {
                 a.listPrefs.filter(it)
             }
         }
+        FirmwareSearchField(query, { query = it }, "Search the catalog", scroll, "catalog-search", Modifier.padding(top = 12.dp))
         SheetSectionTitle(when (filter) { "notInstalled" -> "Not installed"; "updated" -> "Newest releases first"; else -> "Available" }, top = 14)
-        if (list.isEmpty() && all.isNotEmpty()) {
+        if (shown.isEmpty() && all.isNotEmpty() && q.isNotEmpty()) {
+            SheetNote("No firmware matches \u201C$q\u201D" + if (filter == "all") "." else " here. Try All.")
+        } else if (list.isEmpty() && all.isNotEmpty()) {
             SheetNote(if (filter == "notInstalled") "Every firmware in the catalog is on this ${a.deviceWord}." else "No firmware here.")
         } else if (list.isEmpty()) {
             SheetNote(if (checking) "Getting the list…" else problem.ifEmpty { "No firmware to download yet." },
                       if (problem.isEmpty() || checking) Palette.sheetMuted else Palette.orange)
         } else {
             SheetList {
-                list.forEachIndexed { i, it ->
-                    CatalogRow(a, it, store.state(it), if (progress?.id == it.id) progress else null, progress != null, i < list.size - 1,
+                shown.forEachIndexed { i, it ->
+                    CatalogRow(a, it, store.state(it), if (progress?.id == it.id) progress else null, progress != null, i < shown.size - 1,
                                open = { open = it.id }, install = { store.installAsync(it) }, cancel = { store.cancel() })
                 }
             }

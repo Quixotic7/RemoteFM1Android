@@ -77,6 +77,27 @@ object FirmwareListing {
         return cores.filter { it.id !in hide || it.id == selected }
     }
 
+    /** (iOS 5c1c5ee) the cores whose name, firmware id or family holds every word of the query (case and accents
+     *  ignored, in any order: "loom 8" finds LOOM-8); an empty query keeps them all. The Firmware page's search box */
+    fun matching(cores: List<CoreInfo>, query: String): List<CoreInfo> =
+        cores.filter { matches(listOf(it.name, it.firmwareID, it.family), query) }   // (the firmware id, not an import's hash key)
+
+    /** (iOS 498b969) every word of the query is in one of these texts (case and accents ignored; "-" and "_" split
+     *  words); an empty query matches. Get firmware's search too (name, id, author, category) */
+    fun matches(texts: List<String>, query: String): Boolean {
+        val words = query.split(SEPARATORS).filter { it.isNotEmpty() }.map(::fold)
+        if (words.isEmpty()) return true
+        val text = fold(texts.joinToString(" "))
+        return words.all { it in text }
+    }
+
+    /** lower case, accents dropped ("Café" -> "cafe") */
+    private fun fold(s: String): String =
+        java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD).replace(MARKS, "").lowercase()
+
+    private val MARKS = Regex("\\p{Mn}+")
+    private val SEPARATORS = Regex("[\\s_-]+")
+
     /** a firmware selected now (recently used) */
     fun used(c: CoreInfo, at: Instant = Instant.now(), store: Store) {
         store.write(store.read() + (c.firmwareID to at.toEpochMilli() / 1000.0))

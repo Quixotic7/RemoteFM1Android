@@ -97,7 +97,7 @@ class AppFirmwarePages(private val a: AppUi) : FirmwarePagesModel {
 
     // (F, iOS 836a983 / 3828820) each firmware's newest version only, in the chosen order (shownCores)
     override val entries: List<FirmwareEntry>
-        get() = shownCores(a).map { FirmwareEntry(it.id, it.firmwareID, it.name, it.version, it.imported, it.license) }
+        get() = shownCores(a).map { FirmwareEntry(it.id, it.firmwareID, it.name, it.version, it.imported, it.license, it.family) }
 
     /** (F) the catalog's images came: read again */
     fun thumbsChanged() {

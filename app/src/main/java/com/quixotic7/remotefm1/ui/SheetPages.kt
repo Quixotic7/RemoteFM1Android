@@ -50,6 +50,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.text.TextStyle
@@ -64,6 +69,7 @@ import com.quixotic7.remotefm1.AudioState
 import com.quixotic7.remotefm1.LinkState
 import com.quixotic7.remotefm1.Mode
 import com.quixotic7.remotefm1.Source
+import com.quixotic7.remotefm1.firmware.FirmwareListing
 import com.quixotic7.remotefm1.ui.faceplate.PanelChip
 import com.quixotic7.remotefm1.ui.sheet.FirmwareEntry
 import com.quixotic7.remotefm1.ui.sheet.FirmwareThumb
@@ -216,11 +222,24 @@ private fun DataRows(a: AppUi, from: SheetPageId?) {
 @Composable
 private fun FirmwarePage(a: AppUi) {
     val m = a.model
-    val all = a.firmware.entries
-    val builtIn = all.filter { !it.imported }
+    val p = a.listPrefs
+    // (iOS 5c1c5ee, 498b969, 697050c) the search box: name, firmware id, family; Built in hidden by the toggle
+    val q = p.query.trim()
+    val searching = q.isNotEmpty()
+    val all = a.firmware.entries.filter { FirmwareListing.matches(listOf(it.name, it.firmwareId, it.family), q) }
+    val builtIn = if (p.hideBuiltIn) emptyList() else all.filter { !it.imported }
     val imported = all.filter { it.imported }
+    val noMatch = searching && builtIn.isEmpty() && imported.isEmpty()
+    // (while a search finds something, Get firmware and an empty Built in step aside: the results come first)
+    val showGetMore = !searching || noMatch
     val c = a.current
-    SheetPage(c?.name ?: "Firmware", back = { a.page = null }, trailing = { RouletteHeaderButton(a) }) {
+    val scroll = rememberScrollState()
+    val getMore: @Composable () -> Unit = {
+        Box(Modifier.padding(top = 14.dp)) {
+            GetMoreButton(toDownload(a), a.firmware.updates) { a.page = SheetPageId.GET_FIRMWARE }
+        }
+    }
+    SheetPage(c?.name ?: "Firmware", back = { a.page = null }, scroll = scroll, trailing = { RouletteHeaderButton(a) }) {
         androidx.compose.runtime.SideEffect { Recompositions.firmwarePage++ }
         // the roulette, brought up by the dice in the header
         androidx.compose.animation.AnimatedVisibility(a.roulette.open) { RoulettePanel(a) }
@@ -253,15 +272,19 @@ private fun FirmwarePage(a: AppUi) {
         c?.let { a.firmware.fantasy(it) }?.takeIf { it.virtual && it.usesFolder }?.let { FantasyFolderSection(a, it) }
         // (F, iOS 836a983) the lists sorted; the big Get more firmware button under the built-ins
         a.model.fw.store.allVersions.collectAsState().value.size
-        SheetSectionTitle("Sort")
-        ChipPicker(com.quixotic7.remotefm1.firmware.FirmwareListing.Sort.entries.map { it to it.title }, a.listPrefs.sort, "sort") {
-            a.listPrefs.sort(it)
+        Box(Modifier.fillMaxWidth()) {
+            SheetSectionTitle("Sort")
+            BuiltInToggle(!p.hideBuiltIn, Modifier.align(Alignment.BottomEnd)) { p.hideBuiltIn(!p.hideBuiltIn) }
         }
-        SheetSectionTitle("Built in", top = 14)
-        FirmwareTileGrid(a, builtIn)
-        Box(Modifier.padding(top = 14.dp)) {
-            GetMoreButton(toDownload(a), a.firmware.updates) { a.page = SheetPageId.GET_FIRMWARE }
+        ChipPicker(FirmwareListing.Sort.entries.map { it to it.title }, p.sort, "sort") { p.sort(it) }
+        FirmwareSearchField(p.query, { p.query = it }, if (p.hideBuiltIn) "Search imported firmware" else "Search firmware",
+                            scroll, modifier = Modifier.padding(top = 12.dp))
+        if (noMatch) SheetNote("No firmware matches \u201C$q\u201D. Get firmware has more.")
+        if (!p.hideBuiltIn && !(searching && builtIn.isEmpty())) {
+            SheetSectionTitle("Built in", top = 14)
+            FirmwareTileGrid(a, builtIn)
         }
+        if (!p.hideBuiltIn && showGetMore) getMore()
         SheetSectionTitle("Imported")
         if (imported.isNotEmpty()) {
             FirmwareTileGrid(a, imported)
@@ -274,11 +297,25 @@ private fun FirmwarePage(a: AppUi) {
         }
         SheetNote(if (imported.isEmpty()) "Add .rfm1 firmware files here, or open one from a file manager." else
                       "Long-press an imported firmware to delete it.")
+        if (p.hideBuiltIn && showGetMore) getMore()                 // (built in hidden: Get firmware after the imported ones)
         if (m.mode != Mode.CORE) {
             SheetNote("The test pattern is on (Settings · Diagnostics): the keys play nothing.")
             Box(Modifier.padding(top = 8.dp)) { SheetButton("Run the firmware") { m.useMode(Mode.CORE) } }
         }
         if (m.message.isNotEmpty()) SheetNote(m.message, Palette.orange)
+    }
+}
+
+/** (iOS 498b969) the Sort row's Built in toggle: an eye, lit while the built-in firmware shows */
+@Composable
+private fun BuiltInToggle(on: Boolean, modifier: Modifier, toggle: () -> Unit) {
+    val col = if (on) Palette.sheetAccent else Palette.sheetMuted
+    Row(modifier.height(36.dp).clickable { toggle() }.semantics {
+            contentDescription = "Show built-in firmware"; stateDescription = if (on) "On" else "Off"; role = Role.Switch
+        }.testTag("toggle-builtin").padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Glyph(if (on) "eye" else "eye-off", col, 14)
+        Text("Built in", style = ui(14, 700, col))
     }
 }
 

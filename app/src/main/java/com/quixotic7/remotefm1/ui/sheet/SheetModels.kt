@@ -23,6 +23,7 @@ data class FirmwareEntry(
     val version: String,
     val imported: Boolean = false,
     val license: String = "",
+    val family: String = "",     // (the search box finds a firmware by it too)
 )
 
 /** what the Firmware page's card says about a firmware (iOS FirmwareInfo) */

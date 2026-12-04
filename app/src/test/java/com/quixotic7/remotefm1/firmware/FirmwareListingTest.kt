@@ -6,6 +6,8 @@
 package com.quixotic7.remotefm1.firmware
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
 
@@ -32,6 +34,31 @@ class FirmwareListingTest {
         val files = listOf(ImportedFirmware("old", "rainbow", "R", "1.1.5-rb", "", 1, Instant.ofEpochSecond(1)),
             ImportedFirmware("new", "rainbow", "R", "1.1.5-rb", "", 1, Instant.ofEpochSecond(2)))
         assertEquals(added, FirmwareListing.addedDates(files))
+    }
+
+    // (iOS 5c1c5ee, 498b969 testSearchByName)
+    @Test fun searchByName() {
+        val loom = core("rfm1:aa11", "loom8", "1.0", true).copy(name = "LOOM-8")
+        val saadet = core("saadet", "saadet", "1.2", false).copy(name = "Saadet", family = "drums")
+        val cafe = core("rfm1:bb22", "cafe", "0.3", true).copy(name = "Café Organ")
+        val cores = listOf(loom, saadet, cafe)
+        fun ids(q: String) = FirmwareListing.matching(cores, q).map { it.id }
+        assertEquals("an empty query keeps them all", listOf("rfm1:aa11", "saadet", "rfm1:bb22"), ids(""))
+        assertEquals(listOf("rfm1:aa11", "saadet", "rfm1:bb22"), ids("   "))
+        assertEquals("part of a name, case ignored", listOf("saadet"), ids("saa"))
+        assertEquals("words in any order, dashes ignored", listOf("rfm1:aa11"), ids("loom 8"))
+        assertEquals(listOf("rfm1:aa11"), ids("8 loom"))
+        assertEquals("accents ignored", listOf("rfm1:bb22"), ids("cafe"))
+        assertEquals(listOf("rfm1:bb22"), ids("organ cafe"))
+        assertEquals(listOf("rfm1:bb22"), ids("CAFÉ"))
+        assertEquals("the family", listOf("saadet"), ids("drums"))
+        assertEquals("not an import's hash id", emptyList<String>(), ids("aa11"))
+        assertEquals("every word must match", emptyList<String>(), ids("loom drums"))
+        // Get firmware's search: any of the texts (name, id, author, category)
+        val item = listOf("Saadet", "saadet", "Kerem Kilic", "synth")
+        assertTrue(FirmwareListing.matches(item, "kerem"))
+        assertTrue(FirmwareListing.matches(item, "synth saa"))
+        assertFalse(FirmwareListing.matches(item, "drum"))
     }
 
     @Test fun sorting() {

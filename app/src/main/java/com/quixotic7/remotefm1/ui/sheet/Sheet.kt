@@ -54,6 +54,15 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -320,6 +329,16 @@ fun Glyph(kind: String, color: Color, size: Int = 13) {
             "up-right" -> { p.moveTo(s * 0.25f, s * 0.75f); p.lineTo(s * 0.75f, s * 0.25f); p.moveTo(s * 0.35f, s * 0.25f); p.lineTo(s * 0.75f, s * 0.25f); p.lineTo(s * 0.75f, s * 0.65f) }
             "code" -> { p.moveTo(s * 0.3f, s * 0.25f); p.lineTo(s * 0.05f, s * 0.5f); p.lineTo(s * 0.3f, s * 0.75f)
                 p.moveTo(s * 0.7f, s * 0.25f); p.lineTo(s * 0.95f, s * 0.5f); p.lineTo(s * 0.7f, s * 0.75f) }
+            // (the firmware search: a magnifying glass, the clear button, the Built in toggle)
+            "search" -> { p.addOval(androidx.compose.ui.geometry.Rect(s * 0.1f, s * 0.1f, s * 0.68f, s * 0.68f))
+                p.moveTo(s * 0.62f, s * 0.62f); p.lineTo(s * 0.9f, s * 0.9f) }
+            "x" -> { p.moveTo(s * 0.2f, s * 0.2f); p.lineTo(s * 0.8f, s * 0.8f); p.moveTo(s * 0.8f, s * 0.2f); p.lineTo(s * 0.2f, s * 0.8f) }
+            "eye", "eye-off" -> {
+                p.moveTo(s * 0.05f, s * 0.5f); p.quadraticTo(s * 0.5f, s * 0.05f, s * 0.95f, s * 0.5f)
+                p.quadraticTo(s * 0.5f, s * 0.95f, s * 0.05f, s * 0.5f)
+                p.addOval(androidx.compose.ui.geometry.Rect(s * 0.38f, s * 0.38f, s * 0.62f, s * 0.62f))
+                if (kind == "eye-off") { p.moveTo(s * 0.12f, s * 0.12f); p.lineTo(s * 0.88f, s * 0.88f) }
+            }
         }
         drawPath(p, color, style = Stroke(s * 0.16f, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
@@ -389,7 +408,14 @@ fun SheetStepper(title: String, value: Int, range: IntRange, divider: Boolean = 
 @Composable
 fun SheetPage(title: String, backTitle: String = "Controls", back: () -> Unit, scroll: ScrollState = rememberScrollState(),
               trailing: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxSize()) {
+    // (iOS 498b969) the sheet keeps its height with the keyboard up: the list ends where the keys begin, so what a
+    // search finds isn't under them (the window isn't resized: edge to edge)
+    val ime = WindowInsets.ime.getBottom(LocalDensity.current)
+    var below by remember { mutableIntStateOf(0) }              // px from the page's bottom to the window's
+    val covered = with(LocalDensity.current) { maxOf(0, ime - below).toDp() }
+    Column(Modifier.fillMaxSize().onGloballyPositioned { c ->
+        below = (c.findRootCoordinates().size.height - (c.positionInRoot().y + c.size.height)).toInt()
+    }) {
         Row(Modifier.height(44.dp).clickable { back() }.testTag("sheet-back"), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Glyph("left", Palette.sheetMuted2, 15)
@@ -402,7 +428,8 @@ fun SheetPage(title: String, backTitle: String = "Controls", back: () -> Unit, s
                                    letterSpacing = (-0.4).sp, color = Palette.sheetText))
             trailing?.invoke()
         }
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(bottom = 12.dp), content = content)
+        Column(Modifier.weight(1f).fillMaxWidth().padding(bottom = covered).verticalScroll(scroll).padding(bottom = 12.dp),
+               content = content)
     }
 }
 
