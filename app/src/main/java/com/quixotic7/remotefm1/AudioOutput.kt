@@ -5,10 +5,12 @@
 // rate). Android has no system route picker, so the app lists AudioManager's outputs and opens the Oboe stream on
 // the one picked, always by its device id: Android's own default would be the FM-1's USB audio as soon as it is
 // plugged in, and sound to it over the Qualcomm USB offload restarted a Galaxy Tab A9+ (README "Known issues"). So:
-// USB outputs are offered only with Settings › Sound through USB devices (experimental) on, and the sound never goes
-// to one unless the user picked it (then shared, no MMAP); the pick is kept as a kind
+// the FM-1's USB audio (a USB output named FM-1, as every FM-1 firmware names itself) is offered only with Settings ›
+// Sound through the FM-1's USB audio (experimental) on, and the sound never goes to it unless the user picked it (then shared, no MMAP); the pick is kept as a kind
 // (speaker, headphones, Bluetooth; USB only until the app quits); plugging the FM-1 in or out never moves the sound
 // to or from it; when the picked output goes, the sound goes to the speaker (or headphones, Bluetooth).
+// Any other USB output (a USB-C headphone adapter, a USB headset or sound card) is headphones: always offered, and
+// Automatic plays on it while it is plugged in, as on wired headphones.
 package com.quixotic7.remotefm1
 
 import android.content.Context
@@ -21,14 +23,17 @@ import android.util.Log
 
 /** One output Android offers. */
 data class AudioOut(val id: Int, val name: String, val type: Int) {
-    val usb: Boolean get() = type in USB_TYPES
+    /** a USB output of any kind (the stream opens it shared, no MMAP) */
+    val usbPort: Boolean get() = type in USB_TYPES
+    /** the FM-1's own USB audio: the one USB output the route rules keep away from (README "Known issues") */
+    val usb: Boolean get() = usbPort && Fm1Candidate.nameSaysFm1(name)
     /** what the picker remembers: [AudioRoute.SPEAKER], HEADPHONES, BLUETOOTH, USB, OTHER */
     val pickKind: String get() = when (type) {
         AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> AudioRoute.SPEAKER
         AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET -> AudioRoute.HEADPHONES
         AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER,
         AudioDeviceInfo.TYPE_BLE_BROADCAST -> AudioRoute.BLUETOOTH
-        in USB_TYPES -> AudioRoute.USB
+        in USB_TYPES -> if (usb) AudioRoute.USB else AudioRoute.HEADPHONES
         else -> AudioRoute.OTHER
     }
     val kind: String get() = when (type) {

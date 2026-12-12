@@ -244,9 +244,11 @@ v0.6.2's engine; the seven tests pass either way.)
 
 The Oboe stream is always opened on a device id, never on Android's default: once the FM-1 is plugged in, Android
 makes its USB audio the default output. The picker (main page, Audio output) offers Automatic (wired headphones,
-then Bluetooth, then other outputs, then the speaker; never USB), the speaker, headphones, Bluetooth and, only with
-**Settings › Sound through USB devices (experimental)** on (off by default; remembered), a listed USB output. The
-pick is saved as a kind, except USB, which lasts until the app quits. A USB output is opened shared, on Android's
+then Bluetooth, then other outputs, then the speaker; never the FM-1), the speaker, headphones, Bluetooth and, only
+with **Settings › Sound through the FM-1's USB audio (experimental)** on (off by default; remembered), the FM-1's USB
+output. Other USB outputs (a USB-C headphone adapter, a USB headset or sound card) count as headphones: always
+offered, and Automatic plays on them while plugged in. Only a USB output named FM-1 (every FM-1 firmware's USB name) is
+kept away. The pick is saved as a kind, except the FM-1's USB, which lasts until the app quits. A USB output is opened shared, on Android's
 mixer (performance mode None) with MMAP off; if it plays no frames within 2 s it is stopped, the pick goes back to
 Automatic and the app says "Sound through USB didn't start on this tablet". Any other stream that Android routes to
 a USB output anyway is closed before it starts (`RFMAudio` logs where each stream really went: asked device, got
@@ -289,7 +291,8 @@ opens, stalls and how many streams exist.
   did in round one right after a USB audio start. Then switching to the speaker blocked the app's main thread in the
   stream's close until Android killed it (ANR), and after the relaunch the audio server was still busy (an open took
   8 s; more ANRs when the sound was toggled). Since then: no stream call on the main thread (the audio-control
-  thread), and USB outputs are not offered unless **Settings › Sound through USB devices (experimental)** is on.
+  thread), and the FM-1's USB output is not offered unless **Settings › Sound through the FM-1's USB audio
+  (experimental)** is on (since 0.5.1 other USB outputs, such as headphone adapters, are offered as headphones).
 
 ## MIDI controllers, MIDI learn and the OMX-27 (A6)
 

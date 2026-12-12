@@ -71,7 +71,7 @@ class RfmEngine(link: RfmLink? = null) : AutoCloseable {
     val streams: StreamBackend = object : StreamBackend {
         override fun open(out: AudioOut, forbidden: IntArray): StreamBackend.Opened {
             val h = LongArray(1)
-            val err = nativeStreamOpen(handle, out.id, out.usb, forbidden, h).ifEmpty { null }
+            val err = nativeStreamOpen(handle, out.id, out.usbPort, forbidden, h).ifEmpty { null }
             return StreamBackend.Opened(h[0], err)
         }
         override fun start(handle: Long): String? = nativeStreamStart(handle).ifEmpty { null }

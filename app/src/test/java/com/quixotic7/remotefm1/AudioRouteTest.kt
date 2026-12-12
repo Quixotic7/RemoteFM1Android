@@ -31,6 +31,25 @@ class AudioRouteTest {
         assertEquals(fm1, R.choose(listOf(fm1), R.USB))
     }
 
+    /** a USB-C headphone adapter or USB headset is headphones: offered, Automatic plays on it; the FM-1 stays kept away */
+    @Test fun usbHeadphones() {
+        val dongle = AudioOut(52, "USB-C to 3.5mm Headphone Jack Adapter", AudioDeviceInfo.TYPE_USB_HEADSET)
+        val card = AudioOut(53, "USB Audio", AudioDeviceInfo.TYPE_USB_DEVICE)
+        assertEquals(false, dongle.usb)
+        assertEquals(true, dongle.usbPort)
+        assertEquals(R.HEADPHONES, dongle.pickKind)
+        assertEquals(R.HEADPHONES, card.pickKind)
+        assertEquals(true, AudioOut(54, "ChoralRoot FM-1", AudioDeviceInfo.TYPE_USB_DEVICE).usb)
+        val outs = listOf(fm1, dongle, speaker)
+        assertEquals(dongle, R.choose(outs, R.AUTO))
+        assertEquals(dongle, R.choose(outs, R.HEADPHONES))
+        assertEquals(listOf(R.AUTO, R.SPEAKER, R.HEADPHONES, R.USB), R.kinds(outs))
+        assertEquals(listOf(31), R.forbidden(outs, dongle).toList())
+        // plugged in while the speaker plays with Automatic: the sound moves to it
+        assertEquals(AudioRoute.Action.RESTART, R.action(true, true, false, 2, outs, R.choose(outs, R.AUTO)))
+        assertNull(R.hint(outs, 52))
+    }
+
     @Test fun forbidden() {
         val outs = listOf(fm1, speaker, buds)
         assertEquals(listOf(31), R.forbidden(outs, speaker).toList())

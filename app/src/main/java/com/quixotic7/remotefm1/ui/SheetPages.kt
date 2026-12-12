@@ -586,7 +586,7 @@ private fun MidiAudioPage(a: AppUi) {
         }
         LiveAudioLines(m)
         SheetList(Modifier.padding(top = 12.dp)) {
-            SheetToggle("Sound through USB devices (experimental)", m.usbAudio, divider = false, tag = "toggle-usbaudio") { m.useUsbAudio(it) }
+            SheetToggle("Sound through the FM-1's USB audio (experimental)", m.usbAudio, divider = false, tag = "toggle-usbaudio") { m.useUsbAudio(it) }
         }
         SheetNote(AudioRoute.USB_WARNING, if (m.usbAudio) Palette.orange else Palette.sheetMuted)
         SheetSectionTitle("MIDI")

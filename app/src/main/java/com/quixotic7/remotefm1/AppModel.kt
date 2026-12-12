@@ -161,7 +161,7 @@ class AppModel private constructor(private val ctx: Context, val options: Launch
     /** what the audio-control thread reports: Opening…, Playing on X, Busy, Failed */
     var audioState by mutableStateOf<AudioState>(AudioState.Off)
         private set
-    /** Settings › Sound through USB devices (experimental): USB outputs listed in the picker (off by default) */
+    /** Settings › Sound through the FM-1's USB audio (experimental): the FM-1's USB output listed in the picker (off by default; other USB outputs always are) */
     var usbAudio by mutableStateOf(false)
         private set
     private var audioRetry = 0
@@ -468,7 +468,7 @@ class AppModel private constructor(private val ctx: Context, val options: Launch
         pushAudio()
     }
 
-    /** Settings › Sound through USB devices (experimental); remembered. Off: USB outputs are not offered. */
+    /** Settings › Sound through the FM-1's USB audio (experimental); remembered. Off: the FM-1's USB output is not offered. */
     fun useUsbAudio(on: Boolean) {
         Log.i(TAG, "user: sound through USB devices ${if (on) "on" else "off"}")
         usbAudio = on
