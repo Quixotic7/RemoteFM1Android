@@ -18,8 +18,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -96,6 +99,8 @@ class FirmwareListPrefs(ctx: Context) {
         private set
     /** (iOS 5c1c5ee) the Firmware page's search box (not kept between launches) */
     var query by mutableStateOf("")
+    /** Get firmware's (the same) */
+    var catalogQuery by mutableStateOf("")
 
     fun sort(s: FirmwareListing.Sort) { sort = s; prefs.edit().putString(FirmwareListing.SORT_KEY, s.raw).apply() }
     fun filter(f: String) { filter = f; prefs.edit().putString(FILTER_KEY, f).apply() }
@@ -218,7 +223,11 @@ internal fun GetFirmwarePages(a: AppUi, back: () -> Unit) {
     val fw = a.model.fw
     val store = fw.store
     var open by remember { mutableStateOf<String?>(null) }
-    var query by remember { mutableStateOf("") }                    // (the search box; kept while a firmware's page is open)
+    // the list's place (the caller's, kept with the sheet closed too): the scroll, and the opened row's height on the
+    // screen, put back there when the list changed meanwhile (an install, a check)
+    val query = a.listPrefs.catalogQuery
+    val scroll = a.catalogScroll
+    val place = a.catalogPlace
     LaunchedEffect(Unit) {
         fw.pageOpened()
         store.loadVersionsAsync()                                   // (the release dates: Recently updated)
@@ -272,7 +281,7 @@ internal fun GetFirmwarePages(a: AppUi, back: () -> Unit) {
     // (iOS 498b969) the search box: name, id, author, category
     val q = query.trim()
     val shown = list.filter { FirmwareListing.matches(listOf(it.displayName, it.id, it.author, it.category), q) }
-    val scroll = rememberScrollState()
+    place.listed(shown)
     SheetPage("Get firmware", "Firmware", back = back, scroll = scroll) {
         // (every update in one go, one after another: each the same install as its own Update button)
         val u = updating
@@ -289,7 +298,7 @@ internal fun GetFirmwarePages(a: AppUi, back: () -> Unit) {
                 a.listPrefs.filter(it)
             }
         }
-        FirmwareSearchField(query, { query = it }, "Search the catalog", scroll, "catalog-search", Modifier.padding(top = 12.dp))
+        FirmwareSearchField(query, { a.listPrefs.catalogQuery = it }, "Search the catalog", scroll, "catalog-search", Modifier.padding(top = 12.dp))
         SheetSectionTitle(when (filter) { "notInstalled" -> "Not installed"; "updated" -> "Newest releases first"; else -> "Available" }, top = 14)
         if (shown.isEmpty() && all.isNotEmpty() && q.isNotEmpty()) {
             SheetNote("No firmware matches \u201C$q\u201D" + if (filter == "all") "." else " here. Try All.")
@@ -302,7 +311,8 @@ internal fun GetFirmwarePages(a: AppUi, back: () -> Unit) {
             SheetList {
                 shown.forEachIndexed { i, it ->
                     CatalogRow(a, it, store.state(it), if (progress?.id == it.id) progress else null, progress != null, i < shown.size - 1,
-                               open = { open = it.id }, install = { store.installAsync(it) }, cancel = { store.cancel() })
+                               place = place, scroll = scroll, open = { place.leave(it.id); open = it.id },
+                               install = { store.installAsync(it) }, cancel = { store.cancel() })
                 }
             }
         }
@@ -325,11 +335,36 @@ fun ThumbsWatcher(a: AppUi) {
     LaunchedEffect(g) { (a.firmware as? AppFirmwarePages)?.thumbsChanged() }
 }
 
+/** the opened row of Get firmware's list, and where it was on the screen */
+internal class ListPlace {
+    private val rows = HashMap<String, LayoutCoordinates>()
+    private var id: String? = null
+    private var top = 0f
+
+    fun leave(row: String) {
+        top = rows[row]?.takeIf { it.isAttached }?.positionInRoot()?.y ?: return
+        id = row
+    }
+
+    /** a row placed: the one that was opened, back for the first time, is scrolled to where it was */
+    fun placed(row: String, at: LayoutCoordinates, scroll: ScrollState) {
+        rows[row] = at
+        if (row != id) return
+        id = null
+        val moved = at.positionInRoot().y - top
+        if (moved != 0f) scroll.dispatchRawDelta(moved)
+    }
+
+    /** the list now: an opened row that isn't in it any more leaves the scroll as it was */
+    fun listed(shown: List<AvailableFirmware>) { if (shown.none { it.id == id }) id = null }
+}
+
 /** a row of the list: the text opens the firmware's page, the button installs */
 @Composable
 private fun CatalogRow(a: AppUi, item: AvailableFirmware, state: InstallState, p: FirmwareStore.Progress?, busy: Boolean,
-                       divider: Boolean, open: () -> Unit, install: () -> Unit, cancel: () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 76.dp).divider(divider).clickable { open() }
+                       divider: Boolean, place: ListPlace, scroll: ScrollState, open: () -> Unit, install: () -> Unit, cancel: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 76.dp).onPlaced { place.placed(item.id, it, scroll) }
+        .divider(divider).clickable { open() }
         .padding(start = 12.dp, end = 10.dp, top = 10.dp, bottom = 10.dp).testTag("catalog-${item.id}"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         FirmwareThumb(a.firmware.thumbnail(item.id), item.id, item.displayName, 10,
@@ -399,13 +434,13 @@ private fun CatalogAction(state: InstallState, p: FirmwareStore.Progress?, busy:
     }
 }
 
-/** an installed file played: selected, the firmware run, back to the Firmware page */
+/** an installed file played: selected, the firmware run, and its page opened, back to Get firmware */
 internal fun play(a: AppUi, f: ImportedFirmware) {
     val m = a.model
     m.refreshCatalog()
     m.select(f.key)
     if (m.mode != Mode.CORE) m.useMode(Mode.CORE)
-    a.page = SheetPageId.FIRMWARE
+    a.openPlaying(SheetPageId.GET_FIRMWARE)
 }
 
 @Composable

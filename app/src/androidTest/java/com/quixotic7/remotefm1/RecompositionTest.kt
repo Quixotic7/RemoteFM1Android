@@ -56,16 +56,21 @@ class RecompositionTest {
         }
         run(4000)
         assertTrue("FIZZ runs", m.coreRunning)
+        // (the list, and the playing firmware's own page)
+        for (p in listOf(SheetPageId.FIRMWARE, SheetPageId.PLAYING)) quietOn(p)
+    }
+
+    private fun quietOn(p: SheetPageId) {
         val a = (rule.activity as MainActivity).appUi
-        rule.runOnUiThread { a.openSheet(SheetPageId.FIRMWARE) }
+        rule.runOnUiThread { a.openSheet(p) }
         run(2000)                                                   // (opened, settled)
         val main0 = Recompositions.main
         val page0 = Recompositions.firmwarePage
         run(12_000)
         val main = Recompositions.main - main0
         val page = Recompositions.firmwarePage - page0
-        Log.i("RFMRecompose", "in 12 s on the Firmware page: main screen $main, Firmware page $page (before: $main0, $page0)")
+        Log.i("RFMRecompose", "in 12 s on the $p page: main screen $main, Firmware page $page (before: $main0, $page0)")
         assertTrue("main screen recomposed $main times in 12 s", main <= 12)
-        assertTrue("Firmware page recomposed $page times in 12 s", page <= 12)
+        assertTrue("$p page recomposed $page times in 12 s", page <= 12)
     }
 }

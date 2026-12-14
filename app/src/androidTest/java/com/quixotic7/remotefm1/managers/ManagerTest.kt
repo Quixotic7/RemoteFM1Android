@@ -76,7 +76,7 @@ class ManagerTest {
         assertTrue("ChoralRoot runs", until(15_000) { m.engineStatus.optInt("booted") != 0 })
         val copies0 = m.safety.safetyCopies("choralroot").size
         val a = (rule.activity as MainActivity).appUi
-        rule.runOnUiThread { a.openSheet(SheetPageId.FIRMWARE) }
+        rule.runOnUiThread { a.openSheet(SheetPageId.PLAYING) }
         rule.mainClock.advanceTimeBy(800)
         assertTrue("Firmware › Open its editor is offered", rule.onAllNodesWithTag("row-editor").fetchSemanticsNodes().isNotEmpty())
         rule.runOnUiThread { a.overlay = Overlay.MANAGER }          // (what the row does)

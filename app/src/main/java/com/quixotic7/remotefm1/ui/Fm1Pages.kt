@@ -125,7 +125,7 @@ class AppFm1Pages(private val a: AppUi, ctx: Context, prefs: SharedPreferences, 
             ?: installer.unitVersion?.toString()
     override val cartBusy get() = cart.busy
     override val installPage: @Composable (back: () -> Unit) -> Unit = { back -> InstallPage(a, installer, prompter, back) }
-    override val cartPage: @Composable (back: () -> Unit) -> Unit = { back -> CartPage(a, cart, a.cartBackTitle, back) }
+    override val cartPage: @Composable (back: () -> Unit) -> Unit = { back -> CartPage(a, cart, a.backTitle(a.cartBack), back) }
 
     /** a .syx opened with the app: added, the cartridge page opened */
     fun openSyx(ctx: Context, uri: android.net.Uri) {

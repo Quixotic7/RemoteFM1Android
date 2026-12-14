@@ -9,6 +9,7 @@
 // is asked again in the row itself.
 package com.quixotic7.remotefm1.ui.sheet
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -53,6 +54,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -404,6 +406,9 @@ fun SheetStepper(title: String, value: Int, range: IntRange, divider: Boolean = 
     }
 }
 
+/** the sheet's page is the one in front: the system's back does what its back row does */
+val LocalSheetBack = compositionLocalOf { false }
+
 /** a sub-page of the sheet: "‹ back" and a title, then its content (scrolls) */
 @Composable
 fun SheetPage(title: String, backTitle: String = "Controls", back: () -> Unit, scroll: ScrollState = rememberScrollState(),
@@ -413,6 +418,7 @@ fun SheetPage(title: String, backTitle: String = "Controls", back: () -> Unit, s
     val ime = WindowInsets.ime.getBottom(LocalDensity.current)
     var below by remember { mutableIntStateOf(0) }              // px from the page's bottom to the window's
     val covered = with(LocalDensity.current) { maxOf(0, ime - below).toDp() }
+    BackHandler(LocalSheetBack.current) { back() }
     Column(Modifier.fillMaxSize().onGloballyPositioned { c ->
         below = (c.findRootCoordinates().size.height - (c.positionInRoot().y + c.size.height)).toInt()
     }) {
