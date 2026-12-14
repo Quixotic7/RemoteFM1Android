@@ -116,6 +116,25 @@ class DataSafety(
         return history.record(d, f?.firmwareID ?: key, FlashFile.meta(file)?.version ?: f?.version ?: "", reason)
     }
 
+    /**
+     * (clean up, iOS 499d9b3) [old]'s memory made [newest]'s, where that keeps its own file (a built-in core's; the
+     * imported versions of a firmware share one) and wasn't played since; a safety copy of what it replaces. Neither
+     * runs, and both are still in the catalog. True: carried.
+     */
+    fun carryMemory(old: String, newest: String): Boolean {
+        val from = flashFile(old)
+        val to = flashFile(newest)
+        if (from == to) return false
+        fun date(f: File) = FlashFile.meta(f)?.date ?: (f.lastModified() / 1000.0)
+        val d = FlashFile.read(from, 0).data ?: return false
+        if (to.exists() && date(from) <= date(to)) return false
+        val was = FlashFile.meta(from)?.version ?: firmwareOf(old)?.version ?: ""
+        val n = firmwareOf(newest)
+        if (to.exists()) safetyCopy(newest, FlashHistory.Reason.BeforeUpdate(was, n?.version ?: ""))
+        return runCatching { FlashFile.write(d, to, n?.firmwareID ?: newest, was) }      // (its boot sees the version change)
+            .onFailure { DataFiles.log("flash: carrying ${from.name}: $it") }.isSuccess
+    }
+
     /** the safety copies of a key's firmware, newest first */
     fun safetyCopies(key: String): List<FlashHistory.Snapshot> =
         history.list(firmwareOf(key)?.firmwareID ?: key)

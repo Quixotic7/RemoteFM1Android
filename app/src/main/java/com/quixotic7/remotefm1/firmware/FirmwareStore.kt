@@ -2,7 +2,7 @@
 // Copyright (C) 2026 RemoteFM1 contributors
 // Ported from RemoteFM1IOS edf2039 RFMKit/Sources/RFMKit/FirmwareStore.swift (and FirmwareThumbs.swift's
 // FirmwareStore.details); updated to d629aa0 (fe93170: RemoteFM1FW's catalog images; 9494ebe + 3828820:
-// FirmwareVersions.swift, every release's versions and dates; ac7254d: Update all).
+// FirmwareVersions.swift, every release's versions and dates; ac7254d: Update all; 499d9b3: Install all).
 //
 // Get firmware: FirmwareStore reads the feeds (FirmwareFeeds.kt), keeps the last good list of each in the app's cache
 // (cache/Firmware catalog/feeds.json: shown offline, with its date), and downloads and installs one firmware at a time.
@@ -19,6 +19,7 @@
 //                the app moves its selection to the new file). Saved choices of a removed file fall back to the same
 //                id (CoreRef.resolve)
 //
+//   several      Install all, Update all: one after another in the store (batch), so they go on with the page closed
 //   images       RemoteFM1FW's catalog images fetched into thumbs' catalog folder after a check: one that is new, moved,
 //                or older than the latest release; one that fails keeps the copy there (catalog/index.json: by id,
 //                "<release> <url>", iOS's)
@@ -164,6 +165,9 @@ class FirmwareStore(
     /** where RemoteFM1FW's catalog images are kept (null: not fetched) */
     val thumbs: FirmwareThumbs? = null,
 ) {
+    /** Install all, Update all: several installs in turn. [at]: the one running, from 1 */
+    data class Batch(val total: Int, val updating: Boolean, val at: Int = 1, val done: Int = 0, val failed: Int = 0)
+
     data class Progress(val id: String, val received: Long = 0, val expected: Long = 0) {
         val fraction: Double? get() = if (expected > 0) minOf(1.0, received.toDouble() / expected) else null
     }
@@ -178,7 +182,7 @@ class FirmwareStore(
     private val _failure = MutableStateFlow("")
     private val _allVersions = MutableStateFlow<Map<String, List<AvailableFirmware>>>(emptyMap())
     private val _versionsLoading = MutableStateFlow(false)
-    private val _updatingAll = MutableStateFlow<Pair<Int, Int>?>(null)
+    private val _batch = MutableStateFlow<Batch?>(null)
 
     /** each feed's last good list (feed order) */
     val snapshots: StateFlow<List<FeedSnapshot>> = _snapshots
@@ -199,8 +203,10 @@ class FirmwareStore(
     @Volatile var versionsChecked: Instant? = null
         private set
     val versionsLoading: StateFlow<Boolean> = _versionsLoading
-    /** Update all running: (this one, from 1; how many); null not running */
-    val updatingAll: StateFlow<Pair<Int, Int>?> = _updatingAll
+    /** Install all or Update all running; null not running */
+    val batch: StateFlow<Batch?> = _batch
+    /** an install runs, or the next of several is about to */
+    val busy: Boolean get() = _progress.value != null || _batch.value != null
 
     /** before an update removes older files (old, new): the app moves its selection (a worker thread) */
     @Volatile var willReplace: ((List<ImportedFirmware>, ImportedFirmware) -> Unit)? = null
@@ -210,7 +216,7 @@ class FirmwareStore(
     private val lock = Any()
     @Volatile private var attempted: Instant? = null
     private val cancelFlag = AtomicBoolean(false)
-    private val stopAll = AtomicBoolean(false)
+    private val stopping = AtomicBoolean(false)
     private val workers = Executors.newCachedThreadPool { r -> Thread(r, "rfm-firmware").apply { isDaemon = true } }
 
     init {
@@ -224,7 +230,19 @@ class FirmwareStore(
     /** the list a page shows: without firmware this build has built in (of that version or newer) */
     fun list(builtIn: List<CoreInfo>): List<AvailableFirmware> = _available.value.filter { !it.builtIn(builtIn) }
 
-    fun state(e: AvailableFirmware): InstallState = e.state(library.files.value)
+    fun state(e: AvailableFirmware): InstallState {
+        val files = library.files.value
+        var ix = here
+        if (ix.files !== files) { ix = Here(files); here = ix }
+        return e.state((ix.byId[e.id] ?: emptyList()) + e.downloads.flatMap { ix.bySha[it.sha256] ?: emptyList() })
+    }
+
+    /** the files by firmware id and hash (with hundreds here, a list asks for hundreds of states) */
+    private class Here(val files: List<ImportedFirmware>) {
+        val byId = files.groupBy { it.coreID }
+        val bySha = files.filter { it.sha256.isNotEmpty() }.groupBy { it.sha256 }
+    }
+    @Volatile private var here = Here(emptyList())
 
     /** the entries with a newer version than the one here (the badge counts them) */
     fun updates(builtIn: List<CoreInfo>): List<AvailableFirmware> = list(builtIn).filter { state(it) is InstallState.Update }
@@ -400,35 +418,61 @@ class FirmwareStore(
     fun version(id: String, v: String): AvailableFirmware? =
         _available.value.firstOrNull { it.id == id && it.version == v } ?: versions(id).firstOrNull { it.version == v }
 
-    // ---- Update all (ac7254d)
+    // ---- Install all, Update all (499d9b3)
 
-    /** each entry installed in turn; [stopUpdates] stops it (a failure doesn't stop the rest: [failure] says it);
-     *  blocks. Returns how many were tried */
-    fun updateAll(list: List<AvailableFirmware>): Int {
+    /**
+     * Each entry installed in turn, as its own Install button would; blocks. One that fails doesn't stop the rest;
+     * three in a row do (no connection). [stopAll] stops it. [message] says how many came in, [failure] how many didn't
+     */
+    fun installAll(list: List<AvailableFirmware>, updating: Boolean = false) {
+        if (list.isEmpty()) return
         synchronized(lock) {
-            if (_updatingAll.value != null) return 0
-            stopAll.set(false)
-            _updatingAll.value = 0 to list.size
+            if (_batch.value != null) return
+            stopping.set(false)
+            _batch.value = Batch(list.size, updating)
         }
-        var n = 0
+        var b = Batch(list.size, updating)
+        var inARow = 0
+        var why = ""
         try {
-            for (e in list) {
-                if (stopAll.get()) break
-                _updatingAll.value = (n + 1) to list.size
-                install(e)
-                n++
+            for ((i, e) in list.withIndex()) {
+                b = b.copy(at = i + 1)
+                _batch.value = b
+                var mine = false
+                while (!stopping.get() && !mine) {
+                    mine = claim(e)
+                    if (!mine) Thread.sleep(200)                                // (another's install runs)
+                }
+                if (stopping.get()) {
+                    if (mine) _progress.value = null
+                    break
+                }
+                val got = try { run(e) } finally { _progress.value = null }
+                if (got != null) {
+                    b = b.copy(done = b.done + 1)
+                    inARow = 0
+                } else if (_failure.value.isNotEmpty()) {                        // (not one cancelled)
+                    b = b.copy(failed = b.failed + 1)
+                    inARow++
+                    why = _failure.value
+                }
+                _batch.value = b
+                if (inARow == 3) break
             }
         } finally {
-            _updatingAll.value = null
+            val verb = if (updating) "Updated" else "Installed"
+            _message.value = if (b.done == b.total) "$verb ${b.done} firmware." else "$verb ${b.done} of ${b.total} firmware."
+            _failure.value = if (b.failed == 0) "" else "${b.failed} didn't install. $why"
+            _batch.value = null
+            log("batch: ${_message.value} ${_failure.value}")
         }
-        return n
     }
 
-    fun updateAllAsync(list: List<AvailableFirmware>) { workers.execute { updateAll(list) } }
+    fun installAllAsync(list: List<AvailableFirmware>, updating: Boolean = false) { workers.execute { installAll(list, updating) } }
 
-    /** Update all stopped (the running download cancelled) */
-    fun stopUpdates() {
-        stopAll.set(true)
+    /** Install all or Update all stopped, with the download it is at */
+    fun stopAll() {
+        stopping.set(true)
         cancel()
     }
 
@@ -458,18 +502,22 @@ class FirmwareStore(
      * failed or was cancelled ([message] / [failure] say which). One at a time: null when another one runs.
      */
     fun install(e: AvailableFirmware): ImportedFirmware? {
-        synchronized(lock) {
-            if (_progress.value != null) return null
-            _message.value = ""
-            _failure.value = ""
-            cancelFlag.set(false)
-            _progress.value = Progress(e.id, 0, e.size)
-        }
+        if (!claim(e)) return null
         try {
             return run(e)
         } finally {
             _progress.value = null
         }
+    }
+
+    /** the one download is [e]'s now (false: another one runs) */
+    private fun claim(e: AvailableFirmware): Boolean = synchronized(lock) {
+        if (_progress.value != null) return false
+        _message.value = ""
+        _failure.value = ""
+        cancelFlag.set(false)
+        _progress.value = Progress(e.id, 0, e.size)
+        true
     }
 
     /** [install] on the store's thread; [done] gets its result there */

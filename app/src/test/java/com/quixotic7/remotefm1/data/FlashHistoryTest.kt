@@ -265,4 +265,27 @@ class FlashHistoryTest {
         p.safety.adoptBuiltInFlash(info, hasBuiltIn = false)
         assertArrayEquals(byteArrayOf(1, 2, 3, 4), FlashFile.read(url, 0).data)
     }
+
+    /** Clean up (iOS testOldVersionsMemoryIsCarried): an old version's memory goes to the one that replaces it, unless
+     *  that one was played since; a safety copy of what was there */
+    @Test fun oldVersionsMemoryIsCarried() {
+        val p = Player(tempDir())
+        for ((k, v) in listOf("old" to "1.0", "new" to "2.0")) p.firmwares[k] = DataSafety.Firmware(k, "synth", "Synth", "wasm", v)
+        val from = p.file("old")
+        val to = p.file("new")
+        val mine = byteArrayOf(1, 2, 3, 4)
+        val other = byteArrayOf(5, 6, 7, 8)
+        FlashFile.write(mine, from, "synth", "1.0", now = 1000.0)
+        assertTrue(p.safety.carryMemory("old", "new"))
+        assertArrayEquals(mine, FlashFile.read(to, 0).data)
+        assertEquals("(the boot sees a version change)", "1.0", FlashFile.meta(to)!!.version)
+        val t = System.currentTimeMillis() / 1000.0
+        FlashFile.write(other, to, "synth", "2.0", now = t + 60)
+        assertFalse("played since: its own stays", p.safety.carryMemory("old", "new"))
+        assertArrayEquals(other, FlashFile.read(to, 0).data)
+        FlashFile.write(mine, from, "synth", "1.0", now = t + 120)
+        assertTrue(p.safety.carryMemory("old", "new"))
+        assertArrayEquals(mine, FlashFile.read(to, 0).data)
+        assertTrue("what it replaced is a safety copy", p.history.list("synth").any { it.sha256 == FlashFile.sha256(other) })
+    }
 }

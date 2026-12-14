@@ -3,15 +3,13 @@
 // (testers and the owner, 2026-12-14) the two firmware lists stay where they were, with their search: back from a
 // firmware's page (also when the list changed meanwhile), and the sheet closed and opened again from the firmware's
 // name. A firmware picked opens its own page, back to the list; the system's back goes where the back row does.
-// Controls has the Firmware row first.
+// Controls has the Firmware row first, and pulling the sheet down opens the page it was closed on.
 package com.quixotic7.remotefm1.firmware
 
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
-import androidx.compose.ui.test.hasAnyDescendant
-import androidx.compose.ui.test.hasScrollAction
-import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performSemanticsAction
@@ -48,6 +46,8 @@ class MenuPlaceTest {
         tick()
     }
 
+    private fun at(l: LazyListState) = l.firstVisibleItemIndex to l.firstVisibleItemScrollOffset
+
     private fun fakes(n: IntRange) = n.map { AvailableFirmware("fake$it", name = "Fake $it", version = "1.0") }
 
     @Suppress("UNCHECKED_CAST")
@@ -74,10 +74,10 @@ class MenuPlaceTest {
                 a.openSheet(SheetPageId.FIRMWARE)
             }
             tick()
-            rule.runOnUiThread { a.firmwareScroll.dispatchRawDelta(300f) }
+            rule.runOnUiThread { a.firmwareList.dispatchRawDelta(300f) }
             tick()
-            val page = a.firmwareScroll.value
-            assertTrue("the Firmware page scrolls", page > 0)
+            val page = at(a.firmwareList)
+            assertTrue("the Firmware page scrolls", page != 0 to 0)
 
             click("get-more")
             rule.onNodeWithTag("catalog-search").performTextInput("fake")
@@ -85,9 +85,8 @@ class MenuPlaceTest {
             rule.onNodeWithTag("catalog-search").performSemanticsAction(SemanticsActions.OnImeAction)
             tick()
             for (viaSystem in listOf(false, true)) {
-                val by = top("catalog-fake160") - 600f
-                rule.onNode(hasScrollAction() and hasAnyDescendant(hasTestTag("catalog-fake160")))
-                    .performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, by) }
+                // (a lazy list: its first rows are the buttons, the search and the title)
+                rule.runOnUiThread { a.catalogList.requestScrollToItem(3 + a.model.fw.store.available.value.indexOfFirst { it.id == "fake160" }, -300) }
                 tick()
                 rule.onNodeWithTag("catalog-fake160").assertIsDisplayed()
                 val at = top("catalog-fake160")
@@ -99,7 +98,7 @@ class MenuPlaceTest {
                     systemBack()
                 } else click("sheet-back")
                 assertEquals("back at the same place (system back: $viaSystem)", at, top("catalog-fake160"), 1f)
-                rule.onNodeWithTag("catalog-search").assertTextEquals("fake")
+                assertEquals("fake", a.listPrefs.catalogQuery)
             }
 
             // closed and opened again: Get firmware, the list last shown, where it was
@@ -107,18 +106,19 @@ class MenuPlaceTest {
             reopen(a)
             assertEquals(SheetPageId.GET_FIRMWARE, a.page)
             assertEquals("Get firmware where it was", at, top("catalog-fake160"), 1f)
-            rule.onNodeWithTag("catalog-search").assertTextEquals("fake")
+            assertEquals("fake", a.listPrefs.catalogQuery)
 
             // a firmware played from there: its page, then back to the list
             click("catalog-fake160")
             rule.runOnUiThread { a.openPlaying(SheetPageId.GET_FIRMWARE) }
             tick()
+            rule.onNodeWithTag("catalog-fake160").assertDoesNotExist()
             systemBack()
             assertEquals("back from the played firmware", at, top("catalog-fake160"), 1f)
 
             systemBack()
             assertEquals(SheetPageId.FIRMWARE, a.page)
-            assertEquals("the Firmware page where it was", page, a.firmwareScroll.value)
+            assertEquals("the Firmware page where it was", page, at(a.firmwareList))
         } finally {
             rule.runOnUiThread { list.value = real; a.listPrefs.catalogQuery = ""; a.listPrefs.filter(filter); a.closeSheet() }
         }
@@ -134,10 +134,10 @@ class MenuPlaceTest {
                 a.openSheet(SheetPageId.FIRMWARE)
             }
             tick()
-            rule.runOnUiThread { a.firmwareScroll.dispatchRawDelta(250f) }
+            rule.runOnUiThread { a.firmwareList.dispatchRawDelta(250f) }
             tick()
-            val at = a.firmwareScroll.value
-            assertTrue("the list scrolls", at > 0)
+            val at = at(a.firmwareList)
+            assertTrue("the list scrolls", at != 0 to 0)
             for (viaSystem in listOf(false, true)) {
                 val id = if (viaSystem) "choralroot" else "felucca"
                 click("tile-fw-$id")
@@ -151,13 +151,13 @@ class MenuPlaceTest {
                 if (viaSystem) systemBack() else click("sheet-back")
                 assertEquals(SheetPageId.FIRMWARE, a.page)
                 rule.onNodeWithTag("sheet-title", useUnmergedTree = true).assertTextEquals("Firmware")
-                assertEquals("the list where it was (system back: $viaSystem)", at, a.firmwareScroll.value)
+                assertEquals("the list where it was (system back: $viaSystem)", at, at(a.firmwareList))
             }
             // closed on the firmware's page, opened again: the list, not the page
             click("tile-fw-felucca")
             reopen(a)
             assertEquals(SheetPageId.FIRMWARE, a.page)
-            assertEquals("opened again where it was", at, a.firmwareScroll.value)
+            assertEquals("opened again where it was", at, at(a.firmwareList))
             systemBack()
             assertEquals("Controls", null, a.page)
             assertTrue(a.ui.sheetOpen)
@@ -176,5 +176,51 @@ class MenuPlaceTest {
         click("row-firmware")
         assertEquals(SheetPageId.FIRMWARE, a.page)
         rule.runOnUiThread { a.closeSheet() }
+    }
+
+    /** (the owner, 2026-12-14) pulled down: the page it was closed on, scrolled as it was; not where the firmware's
+     *  name led; a page opened from the one above starts at its top */
+    @Test fun pulledDownOpensWhereItWasClosed() {
+        val a = rule.activity.appUi
+        fun pullDown() { rule.runOnUiThread { a.pullDown() }; tick() }
+        fun close() { rule.runOnUiThread { a.closeSheet() }; tick(); rule.onNodeWithTag("sheet").assertDoesNotExist() }
+        fun scroll(p: SheetPageId?): Int { rule.runOnUiThread { a.scrollOf(p).dispatchRawDelta(200f) }; tick(); return a.scrollOf(p).value }
+        pullDown()
+        assertEquals("the first time: Controls", null, a.page)
+        val controls = scroll(null)
+        assertTrue(controls > 0)
+        click("row-midi")
+        val midi = scroll(SheetPageId.MIDI)
+        assertTrue(midi > 0)
+        close()
+        pullDown()
+        assertEquals(SheetPageId.MIDI, a.page)
+        assertEquals(midi, a.scrollOf(SheetPageId.MIDI).value)
+        close()
+        // the firmware's name in between: its list, and Controls still where it was
+        rule.runOnUiThread { a.openFirmwareList() }
+        tick()
+        assertEquals(SheetPageId.FIRMWARE, a.page)
+        close()
+        pullDown()
+        assertEquals(SheetPageId.MIDI, a.page)
+        assertEquals(midi, a.scrollOf(SheetPageId.MIDI).value)
+        click("sheet-back")
+        assertEquals("Controls where it was", controls, a.scrollOf(null).value)
+        click("row-midi")
+        assertEquals("from its top", 0, a.scrollOf(SheetPageId.MIDI).value)
+        click("sheet-back")
+        // closed on Controls: Controls
+        close()
+        pullDown()
+        assertEquals(null, a.page)
+        assertEquals(controls, a.scrollOf(null).value)
+        // a file from another device isn't opened again
+        rule.runOnUiThread { a.openSheet(SheetPageId.TRANSFER) }
+        tick()
+        close()
+        pullDown()
+        assertEquals(null, a.page)
+        close()
     }
 }

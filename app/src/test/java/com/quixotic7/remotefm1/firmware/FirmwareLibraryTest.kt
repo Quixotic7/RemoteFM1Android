@@ -222,10 +222,31 @@ class FirmwareLibraryTest {
         assertTrue(File(flash, "melodee.bin").exists())                 // (kept)
         // once: the .rfm1's own memory is never overwritten
         assertFalse(FirmwareCenter.adoptBuiltInFlash(mel, flash, emptyList()))
-        // a build that still has the built-in core: each keeps its own
+        // a build that still has the built-in core, this version or newer: each keeps its own
         File(flash, "rfm1-melodee.bin").delete()
-        assertFalse(FirmwareCenter.adoptBuiltInFlash(mel, flash, listOf(CoreInfo("melodee", version = "1.5.0"))))
+        assertFalse(FirmwareCenter.adoptBuiltInFlash(mel, flash, listOf(CoreInfo("melodee", version = "1.5.1"))))
+        // an older one (the update from Get firmware): its sounds carry over
+        assertTrue(FirmwareCenter.adoptBuiltInFlash(mel, flash, listOf(CoreInfo("melodee", version = "1.5.0"))))
+        assertTrue(FlashFile.read(File(flash, "rfm1-melodee.bin"), 4096).data!!.contentEquals(mem))
         // a built-in core: nothing to adopt
         assertFalse(FirmwareCenter.adoptBuiltInFlash(CoreInfo("felucca"), flash, emptyList()))
+    }
+
+    /** Clean up old versions: what a newer one here replaces, the newest first asked for, all gone at once */
+    @Test fun replacedByANewerVersion() {
+        val lib = FirmwareLibrary(File(root, "Firmware").also { it.mkdirs() }, FakeRfm1)
+        fun f(sha: String, id: String, v: String) = ImportedFirmware(sha, id, id, v, "", 1, file = "$id-$v.rfm1")
+        val l = listOf(f("a1", "amb", "1.1"), f("a2", "amb", "1.2"), f("a3", "amb", "1.3"), f("f1", "felucca", "1.6.0"), f("g1", "golf", "1"))
+        l.forEach { lib.path(it.sha256).writeText(it.sha256) }
+        lib.indexFile.writeText(FirmwareIndex.encode(l))
+        lib.sync()
+        val cores = listOf(CoreInfo("felucca", version = "1.6.1")) + lib.cores()
+        val r = lib.replaced(cores)
+        assertEquals(mapOf("a1" to "rfm1:a3", "a2" to "rfm1:a3", "f1" to "felucca"), r.associate { it.first.sha256 to it.second.id })
+        lib.delete(r.map { it.first })
+        assertEquals(setOf("a3", "g1"), lib.files.value.map { it.sha256 }.toSet())
+        assertFalse(lib.path("a1").exists())
+        assertEquals(2, FirmwareIndex.decode(lib.indexFile.readText()).size)
+        assertTrue(lib.replaced(listOf(cores[0]) + lib.cores()).isEmpty())
     }
 }

@@ -60,10 +60,10 @@ class AudioInput(private val ctx: Context, private val engine: RfmEngine, privat
         Log.i(TAG, "input ${if (on) "on" else "off"} for $firmwareID${port?.let { ", port $it" } ?: ""}")
     }
 
-    /** an .rfm1's ain1 mode (0 none, 1 wants, 2 needs), read once per file */
+    /** an .rfm1's ain1 mode (0 none, 1 wants, 2 needs), read once per file (the manifest only: the roulette asks for all) */
     fun mode(path: String): Int {
         if (path.isEmpty()) return 0
-        return modes.getOrPut(path) { RfmEngine.audioInOf(path).coerceAtLeast(0) }
+        return modes.getOrPut(path) { com.quixotic7.remotefm1.firmware.FantasyCfw.audioIn(java.io.File(path)) }
     }
 
     /** the inputs Android offers now (mic, headset, USB interface ...) */

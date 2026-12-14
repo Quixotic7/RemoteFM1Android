@@ -159,8 +159,8 @@ class FirmwareCenter(
 
     /**
      * (a boot of an imported firmware with no memory of its own: call before reading its flash file) a built-in core
-     * of the same firmware that this build no longer has (Melodee, 2026-10-31: the .rfm1 replaced it) left its memory
-     * as <id>.bin: it becomes this one's (copied; the file kept). [safetyCopy] (data, firmware id, version, the
+     * of the same firmware, older than this one (an update from Get firmware; iOS 499d9b3) or no longer in this build
+     * (Melodee, 2026-10-31: the .rfm1 replaced it), left its memory as <id>.bin: it becomes this one's (copied; the file kept). [safetyCopy] (data, firmware id, version, the
      * "from" text, the new version) is called first for FlashHistory's "before update" copy. True: adopted.
      */
     fun adoptBuiltInFlash(key: String, safetyCopy: (ByteArray, String, String, String, String) -> Unit = { _, _, _, _, _ -> }): Boolean =
@@ -223,7 +223,7 @@ class FirmwareCenter(
                               log: (String) -> Unit = {}): Boolean {
             if (!info.imported) return false
             val dst = File(flashDir, CorePicker.flashFileName(info))
-            if (dst.exists() || builtIn.any { !it.imported && it.firmwareID == info.firmwareID }) return false
+            if (dst.exists() || builtIn.any { !it.imported && it.firmwareID == info.firmwareID && !FirmwareVersion.less(it.version, info.version) }) return false
             val old = File(flashDir, "${info.firmwareID}.bin")
             val d = FlashFile.read(old, 0).data ?: return false
             if (d.isEmpty()) return false

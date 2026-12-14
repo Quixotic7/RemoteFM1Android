@@ -2,33 +2,27 @@
 // Copyright (C) 2026 RemoteFM1 contributors
 // Ported from RemoteFM1IOS d629aa0 App/GetFirmware.swift (GetFirmwarePage, CatalogDetailPage, CatalogRow, CatalogAction)
 // and RFMKit UI/FirmwareTiles.swift (GetMoreButton, ChipPicker): 836a983 (thumbnails, All / Not installed / Recently
-// updated), 9494ebe (Older versions), d88353e (a same-version rebuild: "Get the new build"), ac7254d (Update all).
+// updated), 9494ebe (Older versions), d88353e (a same-version rebuild: "Get the new build"), ac7254d (Update all), 499d9b3 (Install all, Clean up old versions).
 //
 // Get firmware: the list (thumbnail, name, version, author, category, size, one line, and Install / Installed /
-// Update, or the download's progress: a tap cancels it), Update all, the filters, a check, the footer; a row opens the
+// Update, or the download's progress: a tap cancels it), Update all, Install all, Clean up old versions, the filters, a check, the footer; a row opens the
 // firmware's page (its description, the button, Play once it is here, Delete asked again in place, its older versions,
 // the details, the links). Firmware built into the app isn't listed.
 package com.quixotic7.remotefm1.ui
 
 import android.content.Context
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onPlaced
-import androidx.compose.ui.layout.positionInParent
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,6 +30,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -43,12 +38,16 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -70,6 +69,7 @@ import com.quixotic7.remotefm1.firmware.InstallState
 import com.quixotic7.remotefm1.ui.sheet.FirmwareEntry
 import com.quixotic7.remotefm1.ui.sheet.FirmwareThumb
 import com.quixotic7.remotefm1.ui.sheet.Glyph
+import com.quixotic7.remotefm1.ui.sheet.LazySheetPage
 import com.quixotic7.remotefm1.ui.sheet.SheetButton
 import com.quixotic7.remotefm1.ui.sheet.SheetConfirmRow
 import com.quixotic7.remotefm1.ui.sheet.SheetList
@@ -145,23 +145,21 @@ fun <T> ChipPicker(options: List<Pair<T, String>>, selected: T, tag: String = "c
 
 /**
  * (iOS 5c1c5ee, 498b969) a firmware search box (the Firmware page, under its sort chips; Get firmware): a capsule like
- * the chips, a magnifying glass, the text, and a clear button while it holds any. [scroll]: the sheet page's, which it
- * scrolls to put itself at the top when it takes the focus, so the results show between it and the keyboard (it
- * must be a direct child of the page's column)
+ * the chips, a magnifying glass, the text, and a clear button while it holds any. [toTop]: the page scrolled to put it
+ * at the top when it takes the focus, so the results show between it and the keyboard
  */
 @Composable
-fun FirmwareSearchField(text: String, set: (String) -> Unit, prompt: String = "Search firmware", scroll: ScrollState? = null,
+fun FirmwareSearchField(text: String, set: (String) -> Unit, prompt: String = "Search firmware", toTop: () -> Unit = {},
                         tag: String = "firmware-search", modifier: Modifier = Modifier) {
     var focused by remember { mutableStateOf(false) }
-    var top by remember { mutableIntStateOf(0) }
     val keys = LocalSoftwareKeyboardController.current
     LaunchedEffect(focused) {
-        if (focused && scroll != null) {
+        if (focused) {
             delay(250)                                          // (the keyboard on its way: the page's padding for it)
-            scroll.animateScrollTo(top)
+            toTop()
         }
     }
-    Row(modifier.fillMaxWidth().onGloballyPositioned { top = it.positionInParent().y.toInt() }.height(38.dp)
+    Row(modifier.fillMaxWidth().height(38.dp)
         .clip(RoundedCornerShape(50)).background(Palette.sheetSurface)
         .border(1.dp, if (focused) Palette.sheetAccent else Palette.sheetBorder, RoundedCornerShape(50))
         .padding(start = 12.dp, end = if (text.isEmpty()) 12.dp else 2.dp),
@@ -222,12 +220,7 @@ fun toDownload(a: AppUi): Int {
 internal fun GetFirmwarePages(a: AppUi, back: () -> Unit) {
     val fw = a.model.fw
     val store = fw.store
-    var open by remember { mutableStateOf<String?>(null) }
-    // the list's place (the caller's, kept with the sheet closed too): the scroll, and the opened row's height on the
-    // screen, put back there when the list changed meanwhile (an install, a check)
     val query = a.listPrefs.catalogQuery
-    val scroll = a.catalogScroll
-    val place = a.catalogPlace
     LaunchedEffect(Unit) {
         fw.pageOpened()
         store.loadVersionsAsync()                                   // (the release dates: Recently updated)
@@ -235,98 +228,144 @@ internal fun GetFirmwarePages(a: AppUi, back: () -> Unit) {
     val available by store.available.collectAsState()
     val checking by store.checking.collectAsState()
     val problem by store.problem.collectAsState()
-    val progress by store.progress.collectAsState()
+    // (moves with every piece of a download: read in the row it is for)
+    val progress = store.progress.collectAsState()
     val message by store.message.collectAsState()
     val failure by store.failure.collectAsState()
-    val updating by store.updatingAll.collectAsState()
+    val batch by store.batch.collectAsState()
+    val busy by remember { derivedStateOf { progress.value != null || batch != null } }
     val versions by store.allVersions.collectAsState()
     val report by store.report.collectAsState()
     val files by fw.library.files.collectAsState()
-    files.size
     ThumbsWatcher(a)
-    val builtIn = a.model.catalog.filter { !it.imported }
-    val all = available.filter { !it.builtIn(builtIn) }
+    val builtIn = remember(a.model.catalog) { a.model.catalog.filter { !it.imported } }
+    val all = remember(available, builtIn) { available.filter { !it.builtIn(builtIn) } }
     val notes: @Composable () -> Unit = {
         if (failure.isNotEmpty()) SheetNote(failure, Palette.orange) else if (message.isNotEmpty()) SheetNote(message)
     }
-    val o = open
+    val o = a.catalogItem
     if (o != null) {
         val e = all.firstOrNull { it.id == o }
         if (e == null) {
-            SheetPage(o, "Get firmware", back = { open = null }) {
+            SheetPage(o, "Get firmware", back = { a.openCatalogItem(null) }) {
                 SheetNote(if (checking) "Getting the list…" else "This firmware isn't in the list any more.")
             }
             return
         }
-        CatalogDetail(a, store, e, progress, versions.size, notes) { open = null }
+        CatalogDetail(a, store, e, progress.value, busy, versions.size, notes) { a.openCatalogItem(null) }
         return
     }
     val filter = a.listPrefs.filter
-    versions.size
-    val list = when (filter) {
-        "notInstalled" -> all.filter { store.state(it) == InstallState.NotInstalled }
-        "updated" -> all.withIndex().sortedWith { x, y ->
-            val p = store.updated(x.value.id)
-            val q = store.updated(y.value.id)
-            when {
-                p != null && q != null && p != q -> q.compareTo(p)
-                p != null && q == null -> -1
-                p == null && q != null -> 1
-                else -> x.index.compareTo(y.index)
-            }
-        }.map { it.value }
-        else -> all
+    val states = remember(all, files) { all.associate { it.id to store.state(it) } }
+    fun state(e: AvailableFirmware) = states[e.id] ?: InstallState.NotInstalled
+    val list = remember(all, if (filter == "notInstalled") states else null, filter, versions) {
+        when (filter) {
+            "notInstalled" -> all.filter { state(it) == InstallState.NotInstalled }
+            "updated" -> all.map { it to store.updated(it.id) }.sortedWith(compareBy(nullsLast(reverseOrder())) { it.second }).map { it.first }
+            else -> all
+        }
     }
-    val updates = all.filter { store.state(it) is InstallState.Update }
+    val updates = all.filter { state(it) is InstallState.Update }
     // (iOS 498b969) the search box: name, id, author, category
     val q = query.trim()
-    val shown = list.filter { FirmwareListing.matches(listOf(it.displayName, it.id, it.author, it.category), q) }
-    place.listed(shown)
-    SheetPage("Get firmware", "Firmware", back = back, scroll = scroll) {
-        // (every update in one go, one after another: each the same install as its own Update button)
-        val u = updating
-        if (updates.isNotEmpty() || u != null) {
-            Box(Modifier.padding(top = 12.dp)) {
-                SheetButton(if (u != null) "Updating ${maxOf(1, u.first)} of ${u.second}… (tap to stop)" else "Update all (${updates.size})",
-                            accent = u == null, tag = "update-all") {
-                    if (u != null) store.stopUpdates() else store.updateAllAsync(updates)
+    val shown = remember(list, q) { list.filter { FirmwareListing.matches(listOf(it.displayName, it.id, it.author, it.category), q) } }
+    // Install all: what the list shows and isn't here yet
+    val new = shown.filter { state(it) == InstallState.NotInstalled }
+    val old = if (a.model.cleaning) 0 else a.model.oldVersions
+    var ask by remember { mutableStateOf<String?>(null) }       // "install" / "cleanup"
+    var cleaned by remember { mutableStateOf(false) }
+    val scroll = a.catalogList
+    val scope = rememberCoroutineScope()
+    LazySheetPage("Get firmware", "Firmware", back = back, state = scroll) {
+        item(key = "top") {                                     // (one item: what appears in it pushes the rest down)
+            Column(Modifier.fillMaxWidth()) {
+                // (several in one go, one after another: each the same install as its own button)
+                val b = batch
+                if (b != null) {
+                    Box(Modifier.padding(top = 12.dp)) {
+                        SheetButton("${if (b.updating) "Updating" else "Installing"} ${b.at} of ${b.total}… (tap to stop)", tag = "stop-all") { store.stopAll() }
+                    }
+                } else if (ask == "cleanup" && old > 0) {
+                    Box(Modifier.padding(top = 12.dp)) { CleanUpAsk(a, old) { ask = null; cleaned = true } }
+                } else if (updates.isNotEmpty() || old > 0) {
+                    FlowRow(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (updates.isNotEmpty()) SheetButton("Update all (${updates.size})", accent = true, enabled = !busy, tag = "update-all") {
+                            store.installAllAsync(updates, updating = true)
+                        }
+                        if (old > 0) SheetButton("Clean up old versions ($old)", enabled = !busy, tag = "clean-up") { ask = "cleanup" }
+                    }
+                }
+                if (cleaned && !a.model.cleaning && a.model.message.isNotEmpty()) SheetNote(a.model.message)
+                if (b == null) notes()                          // (the last install's result, above the long list)
+                Box(Modifier.padding(top = 12.dp)) {
+                    ChipPicker(listOf("all" to "All", "notInstalled" to "Not installed", "updated" to "Recently updated"), filter, "filter") {
+                        a.listPrefs.filter(it)
+                    }
                 }
             }
         }
-        Box(Modifier.padding(top = 12.dp)) {
-            ChipPicker(listOf("all" to "All", "notInstalled" to "Not installed", "updated" to "Recently updated"), filter, "filter") {
-                a.listPrefs.filter(it)
-            }
+        item(key = "search") {
+            FirmwareSearchField(query, { a.listPrefs.catalogQuery = it }, "Search the catalog",
+                                { scope.launch { scroll.animateScrollToItem(1) } }, "catalog-search", Modifier.padding(top = 12.dp))
         }
-        FirmwareSearchField(query, { a.listPrefs.catalogQuery = it }, "Search the catalog", scroll, "catalog-search", Modifier.padding(top = 12.dp))
-        SheetSectionTitle(when (filter) { "notInstalled" -> "Not installed"; "updated" -> "Newest releases first"; else -> "Available" }, top = 14)
-        if (shown.isEmpty() && all.isNotEmpty() && q.isNotEmpty()) {
-            SheetNote("No firmware matches \u201C$q\u201D" + if (filter == "all") "." else " here. Try All.")
-        } else if (list.isEmpty() && all.isNotEmpty()) {
-            SheetNote(if (filter == "notInstalled") "Every firmware in the catalog is on this ${a.deviceWord}." else "No firmware here.")
-        } else if (list.isEmpty()) {
-            SheetNote(if (checking) "Getting the list…" else problem.ifEmpty { "No firmware to download yet." },
-                      if (problem.isEmpty() || checking) Palette.sheetMuted else Palette.orange)
-        } else {
-            SheetList {
-                shown.forEachIndexed { i, it ->
-                    CatalogRow(a, it, store.state(it), if (progress?.id == it.id) progress else null, progress != null, i < shown.size - 1,
-                               place = place, scroll = scroll, open = { place.leave(it.id); open = it.id },
-                               install = { store.installAsync(it) }, cancel = { store.cancel() })
+        item(key = "title") {
+            Column {
+                Box(Modifier.fillMaxWidth()) {
+                    SheetSectionTitle(when (filter) { "notInstalled" -> "Not installed"; "updated" -> "Newest releases first"; else -> "Available" }, top = 14)
+                    if (new.isNotEmpty() && !busy && ask != "install") {
+                        Box(Modifier.align(Alignment.BottomEnd).height(36.dp).clickable { ask = "install" }.testTag("install-all")
+                            .padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
+                            Text("Install all (${new.size})", style = ui(14, 700, Palette.sheetAccent))
+                        }
+                    }
+                }
+                if (ask == "install" && new.isNotEmpty() && !busy) Box(Modifier.padding(bottom = 10.dp)) {
+                    InstallAllAsk(a, new, { ask = null }) { ask = null; store.installAllAsync(new) }
+                }
+                if (shown.isEmpty() && all.isNotEmpty() && q.isNotEmpty()) {
+                    SheetNote("No firmware matches \u201C$q\u201D" + if (filter == "all") "." else " here. Try All.")
+                } else if (list.isEmpty() && all.isNotEmpty()) {
+                    SheetNote(if (filter == "notInstalled") "Every firmware in the catalog is on this ${a.deviceWord}." else "No firmware here.")
+                } else if (list.isEmpty()) {
+                    SheetNote(if (checking) "Getting the list…" else problem.ifEmpty { "No firmware to download yet." },
+                              if (problem.isEmpty() || checking) Palette.sheetMuted else Palette.orange)
                 }
             }
         }
-        notes()
-        SheetList(Modifier.padding(top = 16.dp)) {
-            SheetRow(if (checking) "Checking…" else "Check for updates", divider = false, chevron = false, enabled = !checking) {
-                store.refreshAsync()
+        itemsIndexed(shown, key = { _, e -> "fw-${e.id}" }, contentType = { _, _ -> "firmware" }) { i, e ->
+            CatalogRow(a, e, state(e), progress, busy, first = i == 0, last = i == shown.size - 1,
+                       open = { a.openCatalogItem(e.id) }, install = { store.installAsync(e) }, cancel = { store.cancel() })
+        }
+        item(key = "end") {
+            Column {
+                SheetList(Modifier.padding(top = 16.dp)) {
+                    SheetRow(if (checking) "Checking…" else "Check for updates", divider = false, chevron = false, enabled = !checking) {
+                        store.refreshAsync()
+                    }
+                }
+                if (problem.isNotEmpty() && list.isNotEmpty()) SheetNote(problem, Palette.orange)
+                SheetNote(footer(store))
+                if (report.isNotEmpty()) SheetNote("Last check: " + report.joinToString("; "))
             }
         }
-        if (problem.isNotEmpty() && list.isNotEmpty()) SheetNote(problem, Palette.orange)
-        SheetNote(footer(store))
-        if (report.isNotEmpty()) SheetNote("Last check: " + report.joinToString("; "))
     }
 }
+
+/** Install all asked: how many and how big, or that there isn't the room */
+@Composable
+private fun InstallAllAsk(a: AppUi, new: List<AvailableFirmware>, cancel: () -> Unit, install: () -> Unit) {
+    val bytes = new.sumOf { it.size }
+    val free = remember(bytes) { a.model.fw.library.dir.usableSpace }
+    if (free < bytes + INSTALL_ROOM) {
+        SheetNote("${new.size} firmware need ${size(bytes)}. This ${a.deviceWord} has ${size(free)} free.", Palette.orange)
+    } else SheetList {
+        SheetConfirmRow("Install ${new.size} firmware? ${size(bytes)}.", "Install", cancel, removes = false, confirm = install)
+    }
+}
+
+/** what Install all leaves free */
+private const val INSTALL_ROOM = 200_000_000L
 
 /** the catalog's images arrive after a check: the tiles read them again */
 @Composable
@@ -335,36 +374,15 @@ fun ThumbsWatcher(a: AppUi) {
     LaunchedEffect(g) { (a.firmware as? AppFirmwarePages)?.thumbsChanged() }
 }
 
-/** the opened row of Get firmware's list, and where it was on the screen */
-internal class ListPlace {
-    private val rows = HashMap<String, LayoutCoordinates>()
-    private var id: String? = null
-    private var top = 0f
-
-    fun leave(row: String) {
-        top = rows[row]?.takeIf { it.isAttached }?.positionInRoot()?.y ?: return
-        id = row
-    }
-
-    /** a row placed: the one that was opened, back for the first time, is scrolled to where it was */
-    fun placed(row: String, at: LayoutCoordinates, scroll: ScrollState) {
-        rows[row] = at
-        if (row != id) return
-        id = null
-        val moved = at.positionInRoot().y - top
-        if (moved != 0f) scroll.dispatchRawDelta(moved)
-    }
-
-    /** the list now: an opened row that isn't in it any more leaves the scroll as it was */
-    fun listed(shown: List<AvailableFirmware>) { if (shown.none { it.id == id }) id = null }
-}
-
 /** a row of the list: the text opens the firmware's page, the button installs */
 @Composable
-private fun CatalogRow(a: AppUi, item: AvailableFirmware, state: InstallState, p: FirmwareStore.Progress?, busy: Boolean,
-                       divider: Boolean, place: ListPlace, scroll: ScrollState, open: () -> Unit, install: () -> Unit, cancel: () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 76.dp).onPlaced { place.placed(item.id, it, scroll) }
-        .divider(divider).clickable { open() }
+private fun CatalogRow(a: AppUi, item: AvailableFirmware, state: InstallState, progress: State<FirmwareStore.Progress?>, busy: Boolean,
+                       first: Boolean, last: Boolean, open: () -> Unit, install: () -> Unit, cancel: () -> Unit) {
+    val top = if (first) 20.dp else 0.dp
+    val bottom = if (last) 20.dp else 0.dp
+    val p by remember(item.id) { derivedStateOf { progress.value?.takeIf { it.id == item.id } } }
+    Row(Modifier.fillMaxWidth().heightIn(min = 76.dp).clip(RoundedCornerShape(top, top, bottom, bottom)).background(Palette.sheetSurface)
+        .divider(!last).clickable { open() }
         .padding(start = 12.dp, end = 10.dp, top = 10.dp, bottom = 10.dp).testTag("catalog-${item.id}"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         FirmwareThumb(a.firmware.thumbnail(item.id), item.id, item.displayName, 10,
@@ -385,7 +403,7 @@ private fun CatalogRow(a: AppUi, item: AvailableFirmware, state: InstallState, p
 private fun catalogFantasy(a: AppUi, e: AvailableFirmware): Boolean {
     val lib = a.model.fw.library
     val f = lib.files.value.firstOrNull { it.error == null && it.sha256.isNotEmpty() && it.sha256 == e.sha256 }
-    return if (f != null) lib.details(f.sha256).fantasy.virtual else e.virtual
+    return if (f != null) lib.isVirtual(f.sha256) else e.virtual
 }
 
 internal fun size(n: Long): String = when {
@@ -444,7 +462,7 @@ internal fun play(a: AppUi, f: ImportedFirmware) {
 }
 
 @Composable
-private fun CatalogDetail(a: AppUi, store: FirmwareStore, e: AvailableFirmware, p: FirmwareStore.Progress?, versionsGen: Int,
+private fun CatalogDetail(a: AppUi, store: FirmwareStore, e: AvailableFirmware, now: FirmwareStore.Progress?, busy: Boolean, versionsGen: Int,
                           notes: @Composable () -> Unit, back: () -> Unit) {
     val m = a.model
     val lib = m.fw.library
@@ -453,7 +471,8 @@ private fun CatalogDetail(a: AppUi, store: FirmwareStore, e: AvailableFirmware, 
     val here = mine.filter { it.coreID == e.id }.reduceOrNull { x, y -> if (FirmwareVersion.less(x.version, y.version)) y else x }
     val uri = LocalUriHandler.current
     var asking by remember(e.id) { mutableStateOf(false) }
-    SheetPage(e.displayName, "Get firmware", back = back) {
+    val p = now?.takeIf { it.id == e.id }
+    SheetPage(e.displayName, "Get firmware", back = back, scroll = remember(e.id) { a.scrollOf(SheetPageId.GET_FIRMWARE) }) {
         if (catalogFantasy(a, e)) Box(Modifier.padding(bottom = 6.dp)) { FantasyBadge() }
         Text(listOf(e.version, if (e.beta) "BETA" else "", if (e.author.isNotEmpty()) "· ${e.author}" else "").filter { it.isNotEmpty() }.joinToString(" "),
              style = ui(15, 600, Palette.sheetMuted2))
@@ -470,10 +489,10 @@ private fun CatalogDetail(a: AppUi, store: FirmwareStore, e: AvailableFirmware, 
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     when (state) {
-                        InstallState.NotInstalled -> SheetButton("Install · ${size(e.size)}", accent = true, tag = "catalog-install") { store.installAsync(e) }
+                        InstallState.NotInstalled -> SheetButton("Install · ${size(e.size)}", accent = true, enabled = !busy, tag = "catalog-install") { store.installAsync(e) }
                         is InstallState.Update -> {
                             val rebuild = FirmwareVersion.compare(state.version, e.version) == 0
-                            SheetButton(if (rebuild) "Get the new build" else "Update to ${e.version}", accent = true, tag = "catalog-update") {
+                            SheetButton(if (rebuild) "Get the new build" else "Update to ${e.version}", accent = true, enabled = !busy, tag = "catalog-update") {
                                 store.installAsync(e)
                             }
                             Text(if (rebuild) "${state.version} is here, an older build" else "${state.version} is here",
@@ -499,7 +518,7 @@ private fun CatalogDetail(a: AppUi, store: FirmwareStore, e: AvailableFirmware, 
             }
         }
         notes()
-        OlderVersions(a, store, e, versionsGen)
+        OlderVersions(a, store, e, busy, versionsGen)
         SheetSectionTitle("Details")
         SheetList {
             val rows = listOfNotNull("Version" to e.version, e.author.takeIf { it.isNotEmpty() }?.let { "Author" to it },
@@ -522,11 +541,10 @@ private fun CatalogDetail(a: AppUi, store: FirmwareStore, e: AvailableFirmware, 
 
 /** the firmware's other versions on GitHub: Install (beside the one here), or Play when it is here */
 @Composable
-private fun OlderVersions(a: AppUi, store: FirmwareStore, e: AvailableFirmware, versionsGen: Int) {
+private fun OlderVersions(a: AppUi, store: FirmwareStore, e: AvailableFirmware, busy: Boolean, versionsGen: Int) {
     versionsGen
     val others = store.versions(e.id).filter { it.version != e.version }
     if (others.isEmpty()) return
-    val busy = store.progress.collectAsState().value != null
     val files = a.model.fw.library.files.value
     SheetSectionTitle("Older versions")
     SheetList {

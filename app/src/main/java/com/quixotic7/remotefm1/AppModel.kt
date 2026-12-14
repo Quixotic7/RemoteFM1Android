@@ -515,6 +515,7 @@ class AppModel private constructor(private val ctx: Context, val options: Launch
         if (booted == selected) return true
         if (booted != null) {                                   // (another core: its flash saved, let go)
             flash.unload()
+            flash.flush()                                       // (written before the next one may take it over, below)
             booted = null
         }
         // (A4) a built-in core's flash from before the catalog keys adopted; another version's flash: a copy first (A5)
@@ -658,6 +659,53 @@ class AppModel private constructor(private val ctx: Context, val options: Launch
 
     /** a line for the sheet (an opened file's notice) */
     fun showMessage(t: String) { message = t }
+
+    /** Clean up old versions running (off the main thread) */
+    var cleaning by mutableStateOf(false)
+        private set
+
+    /** (Clean up old versions, iOS 499d9b3) the files a newer version here replaces */
+    val oldVersions: Int get() = fw.library.replaced(catalog).size
+
+    /**
+     * Those files removed, the one playing too: the newest plays instead. A safety copy of each memory first, and the
+     * memory brought over where the newest keeps its own (DataSafety.carryMemory). The named states are the firmware's
+     * (its id), not a version's: they stay
+     */
+    fun cleanUpOldVersions() {
+        if (cleaning) return
+        refreshCatalog()
+        val old = fw.library.replaced(catalog)
+        if (old.isEmpty()) return
+        cleaning = true
+        // (the playing one first: let go, its last changes written, then the newest from that memory)
+        if (booted != null && old.any { it.first.key == booted }) {
+            flash.unload()
+            booted = null
+        }
+        flash.flush()
+        val (now, later) = old.partition { it.first.key == selected }
+        now.forEach { (f, n) -> moveMemory(f, n); select(n.id) }
+        kotlin.concurrent.thread(name = "RFMCleanUp") {
+            // (the one that plays now keeps the memory it has)
+            later.forEach { (f, n) -> moveMemory(f, n) }
+            val r = runCatching { fw.library.delete(old.map { it.first }) }
+            main.post {
+                refreshCatalog()
+                old.firstOrNull { it.first.key == selected }?.let { select(it.second.id) }     // (picked meanwhile)
+                cleaning = false
+                message = if (r.isSuccess) "Removed ${old.size} old version${if (old.size == 1) "" else "s"}."
+                    else "The old versions weren't all removed: ${r.exceptionOrNull()?.message}"
+            }
+        }
+    }
+
+    private fun moveMemory(f: com.quixotic7.remotefm1.firmware.ImportedFirmware, newest: CoreInfo) {
+        runCatching {
+            safety.safetyCopy(f.key, FlashHistory.Reason.BeforeDelete("${f.name} ${f.version}"))
+            if (newest.id != booted) safety.carryMemory(f.key, newest.id)
+        }.onFailure { Log.e(TAG, "clean up ${f.file}: $it") }
+    }
 
     /** the catalog read again (a file added or deleted) */
     fun refreshCatalog() {

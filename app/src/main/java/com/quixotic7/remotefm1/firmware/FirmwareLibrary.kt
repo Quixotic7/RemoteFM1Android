@@ -218,20 +218,45 @@ class FirmwareLibrary(
     fun import(file: File): ImportedFirmware = file.inputStream().use { import(it, file.name) }
 
     /** the file removed (and its index entry) */
-    fun delete(f: ImportedFirmware) = synchronized(lock) {
-        if (f.sha256.isNotEmpty()) path(f.sha256).delete()
-        val list = _files.value.filter { it.sha256 != f.sha256 }
-        writeIndex(list)
-        _files.value = list
-        details.remove(f.sha256)
-        _message.value = "Removed ${if (f.error == null) "${f.name} ${f.version}" else f.file}"
-        log(_message.value)
+    fun delete(f: ImportedFirmware) = delete(listOf(f))
+
+    /** several at once (the index written once) */
+    fun delete(l: List<ImportedFirmware>) {
+        if (l.isEmpty()) return
+        synchronized(lock) {
+            val gone = l.map { it.sha256 }.toSet()
+            for (sha in gone) if (sha.isNotEmpty()) path(sha).delete()
+            val list = _files.value.filter { it.sha256 !in gone }
+            writeIndex(list)
+            _files.value = list
+            synchronized(details) { details.keys.removeAll(gone) }
+            val f = l[0]
+            _message.value = if (l.size > 1) "Removed ${l.size} files" else "Removed ${if (f.error == null) "${f.name} ${f.version}" else f.file}"
+            log(_message.value)
+        }
+    }
+
+    /** (clean up) the files a newer version in [cores] (the catalog) replaces, each with the core that does */
+    fun replaced(cores: List<CoreInfo>): List<Pair<ImportedFirmware, CoreInfo>> {
+        val files = _files.value
+        val hide = FirmwareListing.superseded(cores, FirmwareListing.addedDates(files))
+        val newest = cores.filter { it.id !in hide }.associateBy { it.firmwareID }
+        return files.filter { it.error == null && it.key in hide }.mapNotNull { f -> newest[f.coreID]?.let { f to it } }
     }
 
     /** an entry's manifest, credits and licence texts (read once per file) */
-    fun details(sha256: String): FirmwareDetails = synchronized(lock) {
-        details.getOrPut(sha256) { if (path(sha256).isFile) FirmwareDetails.read(path(sha256).path, checker) else FirmwareDetails() }
+    fun details(sha256: String): FirmwareDetails {
+        // (a lock of its own: the pages ask on the main thread, also while an import holds the other one)
+        synchronized(details) { details[sha256] }?.let { return it }
+        val d = if (path(sha256).isFile) FirmwareDetails.read(path(sha256).path, checker) else return FirmwareDetails()
+        synchronized(details) { details[sha256] = d }
+        return d
     }
+
+    private val virtual = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+    /** a file is a Fantasy CFW: only its manifest read (a list's badge, hundreds of rows), once per file */
+    fun isVirtual(sha256: String): Boolean = path(sha256).isFile && virtual.getOrPut(sha256) { FantasyCfw.info(path(sha256)).virtual }
 
     /** the valid files as catalog cores (name, version, SHA-256 order) */
     fun cores(): List<CoreInfo> = _files.value.map { f ->

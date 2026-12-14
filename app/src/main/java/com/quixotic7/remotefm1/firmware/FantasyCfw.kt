@@ -183,6 +183,13 @@ object FantasyCfw {
 
     fun info(f: File): Info = info(scan(f))
 
+    /** an .rfm1's ain1 mode, from its manifest alone (RFMWasmCore.cpp's rule): 0 none, 1 in "wants", 2 in "needs" */
+    fun audioIn(f: File): Int {
+        val m = scan(f)?.manifest?.let { runCatching { MiniJson.parse(it).obj() }.getOrNull() } ?: return 0
+        fun has(k: String) = (m[k] as? List<*>)?.contains("ain1") == true
+        return if (has("needs")) 2 else if (has("wants")) 1 else 0
+    }
+
     /** the manifest's folders, short: "reads audio, code · writes data"; "no files" */
     fun accessLine(folders: Map<String, String>): String {
         val r = FOLDER_ROOTS.filter { folders[it] != null }
