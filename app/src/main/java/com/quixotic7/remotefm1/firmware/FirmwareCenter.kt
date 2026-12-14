@@ -3,10 +3,10 @@
 // The firmware side of the app in one place for AppModel and the pages (A4): the library of imported .rfm1 files,
 // Get firmware (the store), the thumbnails and the Firmware card's details, and the rules iOS's CorePlayer and
 // RemoteFM1App apply around them (the catalog, a saved choice resolved, the selection moved before a delete or an
-// update, a built-in core's memory adopted by its .rfm1, "Open with RemoteFM1"). No UI and no engine calls: AppModel
+// update, "Open with RemoteFM1"). No UI and no engine calls: AppModel
 // loads what [loadTarget] says (RfmEngine.load or RfmEngine.loadWasm).
 //
-// Ported in part from RemoteFM1IOS edf2039 RFMKit/Sources/RFMKit/CorePlayer.swift (adoptBuiltInFlash, willDelete,
+// Ported in part from RemoteFM1IOS edf2039 RFMKit/Sources/RFMKit/CorePlayer.swift (willDelete,
 // catalogChanged) and App/RemoteFM1App.swift (the store's willReplace, open(url), coreArg).
 package com.quixotic7.remotefm1.firmware
 
@@ -17,7 +17,6 @@ import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
 import android.util.Log
-import com.quixotic7.remotefm1.FlashFile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
@@ -157,15 +156,6 @@ class FirmwareCenter(
         return FirmwareInfo.lookup(src, store.details)
     }
 
-    /**
-     * (a boot of an imported firmware with no memory of its own: call before reading its flash file) a built-in core
-     * of the same firmware, older than this one (an update from Get firmware; iOS 499d9b3) or no longer in this build
-     * (Melodee, 2026-10-31: the .rfm1 replaced it), left its memory as <id>.bin: it becomes this one's (copied; the file kept). [safetyCopy] (data, firmware id, version, the
-     * "from" text, the new version) is called first for FlashHistory's "before update" copy. True: adopted.
-     */
-    fun adoptBuiltInFlash(key: String, safetyCopy: (ByteArray, String, String, String, String) -> Unit = { _, _, _, _, _ -> }): Boolean =
-        adoptBuiltInFlash(core(key) ?: return false, flashDir, builtIn, safetyCopy, log)
-
     companion object {
         const val TAG = "RFMFirmware"
         /** the app's: files/Firmware, files/Thumbs, cache/Firmware catalog/feeds.json, files/cores */
@@ -215,28 +205,6 @@ class FirmwareCenter(
                 }
             }.getOrNull()
             return (n ?: uri.lastPathSegment?.substringAfterLast('/') ?: "firmware.rfm1").ifBlank { "firmware.rfm1" }
-        }
-
-        /** see the member; pure (the JVM tests call it) */
-        fun adoptBuiltInFlash(info: CoreInfo, flashDir: File, builtIn: List<CoreInfo>,
-                              safetyCopy: (ByteArray, String, String, String, String) -> Unit = { _, _, _, _, _ -> },
-                              log: (String) -> Unit = {}): Boolean {
-            if (!info.imported) return false
-            val dst = File(flashDir, CorePicker.flashFileName(info))
-            if (dst.exists() || builtIn.any { !it.imported && it.firmwareID == info.firmwareID && !FirmwareVersion.less(it.version, info.version) }) return false
-            val old = File(flashDir, "${info.firmwareID}.bin")
-            val d = FlashFile.read(old, 0).data ?: return false
-            if (d.isEmpty()) return false
-            val fromVersion = FlashFile.meta(old)?.version ?: ""
-            safetyCopy(d, info.firmwareID, fromVersion, if (fromVersion.isEmpty()) "built in" else "built in $fromVersion", info.version)
-            return try {
-                FlashFile.write(d, dst, firmwareID = info.firmwareID, version = fromVersion)
-                log("flash: ${info.name} takes the built-in one's memory (${old.name})")
-                true
-            } catch (e: Exception) {
-                log("flash: adopting ${old.name}: ${e.message}")
-                false
-            }
         }
     }
 }

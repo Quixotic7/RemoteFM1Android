@@ -300,7 +300,7 @@ private fun FirmwarePage(a: AppUi) {
                 }
                 CleanUp(a, askCleanUp) { askCleanUp = it }
                 SheetNote(if (imported.isEmpty()) "Add .rfm1 firmware files here, or open one from a file manager." else
-                              "Long-press an imported firmware to delete it.")
+                              "To delete one, open it: About this firmware has Delete.")
             }
         }
         if (p.hideBuiltIn && showGetMore) getMore()                 // (built in hidden: Get firmware after the imported ones)

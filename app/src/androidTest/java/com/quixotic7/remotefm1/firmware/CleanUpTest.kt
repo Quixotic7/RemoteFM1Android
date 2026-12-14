@@ -72,4 +72,34 @@ class CleanUpTest {
             ui { m.refreshCatalog() }
         }
     }
+
+    /** (iOS f2e78f5) the real Felucca, built in: it starts from its download's memory, written later; Reset drops both */
+    @Test fun aBuiltInFirmwareGoesOnFromItsDownload() {
+        val m = ui { AppModel.peek()!! }
+        val was = m.selected
+        val own = m.fw.flashFile("felucca")
+        val other = java.io.File(m.fw.flashDir, "rfm1-felucca.bin")
+        ui { m.select("choralroot"); if (m.mode != Mode.CORE) m.useMode(Mode.CORE) }
+        m.flash.flush()
+        val kept = listOf(own, other).flatMap { listOf(it, FlashFile.prevFile(it), FlashFile.metaFile(it)) }
+            .associateWith { if (it.isFile) it.readBytes() else null }
+        try {
+            ui { m.select("felucca") }
+            ui { m.select("choralroot") }                          // (its last save queued: on disk before it is compared)
+            m.flash.flush()
+            val played = FlashFile.read(own, 0).data!!.copyOf().also { it[it.size - 1] = 0x5A }
+            FlashFile.write(played, other, "felucca", m.fw.core("felucca")!!.version, now = System.currentTimeMillis() / 1000.0 + 1)
+            ui { m.select("felucca") }
+            assertEquals("felucca", m.selected)
+            assertTrue("the download's memory", FlashFile.read(own, 0).data!!.contentEquals(played))
+            ui { m.resetFlash() }
+            assertTrue("gone with a reset", !other.exists())
+            assertTrue(m.safety.safetyCopies("felucca").any { it.sha256 == FlashFile.sha256(played) })
+        } finally {
+            ui { m.select("choralroot") }
+            m.flash.flush()
+            kept.forEach { (f, d) -> if (d != null) f.writeBytes(d) else f.delete() }
+            ui { m.select(was) }
+        }
+    }
 }

@@ -4,10 +4,9 @@
 // (testSyncMirrorsValidFilesAndListsInvalidOnes, testImportCopiesOnceAndKeepsNames, testCoreRefResolves) and
 // FirmwareStoreTests' file states: the library (files/Firmware/<sha256>.rfm1 and index.json in iOS's fields), an
 // import, a refused file not kept, a delete, a sync after a cut-off import; a saved choice resolved; the selection's
-// replacement on a delete; a built-in core's memory adopted by its .rfm1.
+// replacement on a delete.
 package com.quixotic7.remotefm1.firmware
 
-import com.quixotic7.remotefm1.FlashFile
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -202,34 +201,6 @@ class FirmwareLibraryTest {
         assertEquals(listOf("felucca", "loom", "zzz", "rfm1:ccc"), l.map { it.id })
         assertEquals("rfm1-felucca.bin", CorePicker.flashFileName(cat[2]))
         assertEquals("felucca.bin", CorePicker.flashFileName(cat[1]))
-    }
-
-    /** Melodee, built in until 2026-10-31, now an .rfm1: its memory (melodee.bin) becomes rfm1-melodee.bin, once */
-    @Test fun builtInFlashAdopted() {
-        val flash = File(root, "cores").also { it.mkdirs() }
-        val mel = CoreInfo("rfm1:m", coreID = "melodee", name = "Melodee", version = "1.5.1", kind = "wasm", sha256 = "m")
-        val mem = ByteArray(4096) { (it * 31).toByte() }
-        FlashFile.write(mem, File(flash, "melodee.bin"), firmwareID = "melodee", version = "1.5.0")
-        var copy: List<String>? = null
-        assertTrue(FirmwareCenter.adoptBuiltInFlash(mel, flash, emptyList(), { d, id, v, from, to ->
-            assertEquals(mem.size, d.size)
-            copy = listOf(id, v, from, to)
-        }))
-        assertEquals(listOf("melodee", "1.5.0", "built in 1.5.0", "1.5.1"), copy)
-        val got = FlashFile.read(File(flash, "rfm1-melodee.bin"), 4096)
-        assertTrue(got.data!!.contentEquals(mem))
-        assertEquals("melodee", FlashFile.meta(File(flash, "rfm1-melodee.bin"))?.firmwareID)
-        assertTrue(File(flash, "melodee.bin").exists())                 // (kept)
-        // once: the .rfm1's own memory is never overwritten
-        assertFalse(FirmwareCenter.adoptBuiltInFlash(mel, flash, emptyList()))
-        // a build that still has the built-in core, this version or newer: each keeps its own
-        File(flash, "rfm1-melodee.bin").delete()
-        assertFalse(FirmwareCenter.adoptBuiltInFlash(mel, flash, listOf(CoreInfo("melodee", version = "1.5.1"))))
-        // an older one (the update from Get firmware): its sounds carry over
-        assertTrue(FirmwareCenter.adoptBuiltInFlash(mel, flash, listOf(CoreInfo("melodee", version = "1.5.0"))))
-        assertTrue(FlashFile.read(File(flash, "rfm1-melodee.bin"), 4096).data!!.contentEquals(mem))
-        // a built-in core: nothing to adopt
-        assertFalse(FirmwareCenter.adoptBuiltInFlash(CoreInfo("felucca"), flash, emptyList()))
     }
 
     /** Clean up old versions: what a newer one here replaces, the newest first asked for, all gone at once */
