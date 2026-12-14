@@ -76,6 +76,11 @@ object FlashFile {
 
     fun meta(f: File): Meta? = runCatching { decode(metaFile(f).readText()) }.getOrNull()
 
+    /** when the memory [data] was made: the file's date while it holds the same bytes, else [now]. (Leaving a firmware
+     *  saves it, changed or not; a look at an older version must not make its memory the one written last) */
+    fun changed(data: ByteArray, f: File, now: Double = System.currentTimeMillis() / 1000.0): Double =
+        meta(f)?.takeIf { it.size == data.size && it.sha256 == sha256(data) }?.date ?: now
+
     /** the sidecar written whole (a temp file renamed in) */
     @Throws(IOException::class)
     fun writeMeta(m: Meta, f: File) {

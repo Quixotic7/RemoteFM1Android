@@ -322,4 +322,28 @@ class FlashHistoryTest {
         assertNull(read(mine))
         assertTrue(p.history.list("synth").any { it.sha256 == FlashFile.sha256(bytes(5)) })
     }
+
+    /** a look at an older version (its boot, its save on leaving) doesn't make its memory the one written last */
+    @Test fun aMemorySavedUnchangedKeepsItsDate() {
+        val p = Player(tempDir())
+        p.firmwares["synth"] = DataSafety.Firmware("synth", "synth", "Synth", "native", "2.0")
+        p.firmwares["rfm1-synth"] = DataSafety.Firmware("rfm1-synth", "synth", "Synth", "wasm", "3.0")
+        val mine = p.file("synth")
+        val theirs = p.file("rfm1-synth")
+        val t = System.currentTimeMillis() / 1000.0
+        FlashFile.write(image(1), mine, "synth", "1.0", now = t - 500)
+        FlashFile.write(image(2), theirs, "synth", "3.0", now = t - 400)
+        fun save(d: ByteArray) = FlashFile.write(d, mine, "synth", "2.0", now = FlashFile.changed(d, mine))     // (CoreFlash.write)
+        p.safety.checkVersion("synth")                          // (its first boot as 2.0)
+        assertEquals("2.0", FlashFile.meta(mine)!!.version)
+        save(image(1))
+        assertEquals(t - 500, FlashFile.meta(mine)!!.date, 0.01)
+        assertFalse(p.safety.takeNewestMemory("rfm1-synth"))
+        assertArrayEquals(image(2), FlashFile.read(theirs, 0).data)
+        // played: the latest
+        save(image(3))
+        assertTrue(FlashFile.meta(mine)!!.date >= t)
+        assertTrue(p.safety.takeNewestMemory("rfm1-synth"))
+        assertArrayEquals(image(3), FlashFile.read(theirs, 0).data)
+    }
 }

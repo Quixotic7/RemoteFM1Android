@@ -63,7 +63,9 @@ class DataSafety(
         if (m != null && copy != null && !FlashFile.looksErased(bytes)) synchronized(lock) { watch = Triple(key, copy, 6) }
         DataFiles.log("flash ${file.name}: ${reason.text}: a safety copy")
         runCatching {
-            FlashFile.writeMeta(FlashFile.Meta(f.firmwareID, f.version, bytes.size, FlashFile.sha256(bytes), DataDates.now()), file)
+            // (its date kept: the memory is the same, only the version named is this one's)
+            val date = m?.date ?: (file.lastModified() / 1000.0)
+            FlashFile.writeMeta(FlashFile.Meta(f.firmwareID, f.version, bytes.size, FlashFile.sha256(bytes), date), file)
         }
     }
 
