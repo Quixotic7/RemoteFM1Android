@@ -255,14 +255,95 @@ class FlashHistoryTest {
         FlashFile.write(old, p.file("oldsynth"), "oldsynth", "1.4.5")
         val info = DataSafety.Firmware("rfm1-oldsynth", "oldsynth", "Old Synth", "wasm", "1.5.1")
         p.firmwares[info.key] = info
-        p.safety.adoptBuiltInFlash(info, hasBuiltIn = false)
+        p.safety.takeNewestMemory(info.key)
         val url = p.file("rfm1-oldsynth")
         assertArrayEquals("the built-in one's memory is the .rfm1's now", old, FlashFile.read(url, 0).data)
         assertEquals("(so the boot sees a version change and watches it)", "1.4.5", FlashFile.meta(url)!!.version)
         assertEquals("a safety copy first", FlashFile.sha256(old), p.history.list("oldsynth").first().sha256)
         // its own memory now: never replaced again
         FlashFile.write(byteArrayOf(1, 2, 3, 4), url, "oldsynth", "1.5.1")
-        p.safety.adoptBuiltInFlash(info, hasBuiltIn = false)
+        p.safety.takeNewestMemory(info.key)
         assertArrayEquals(byteArrayOf(1, 2, 3, 4), FlashFile.read(url, 0).data)
+    }
+
+    /** (iOS testTheMemoryWrittenLastIsTaken) a built-in core and its download keep two memory files: the one that starts
+     *  goes on from the one written last, with safety copies; never from a newer version's, nor a blank one; Start
+     *  fresh drops both */
+    @Test fun theMemoryWrittenLastIsTaken() {
+        val p = Player(tempDir())
+        fun builtIn(v: String) = "synth".also { p.firmwares[it] = DataSafety.Firmware(it, "synth", "Synth", "native", v) }
+        fun download(v: String) = "rfm1-synth".also { p.firmwares[it] = DataSafety.Firmware(it, "synth", "Synth", "wasm", v) }
+        val mine = p.file("synth")
+        val theirs = p.file("rfm1-synth")
+        val t = System.currentTimeMillis() / 1000.0
+        fun bytes(n: Int) = ByteArray(4096) { (it * 7 + n).toByte() }
+        fun write(d: ByteArray, f: File, v: String?, at: Double) = FlashFile.write(d, f, v?.let { "synth" }, v, now = t + at)
+        fun read(f: File) = FlashFile.read(f, 0).data
+
+        // an app update brings 2.0 built in; the 2.0 download was played last
+        write(bytes(1), mine, "1.0", -500.0)
+        write(bytes(2), theirs, "2.0", -400.0)
+        assertTrue(p.safety.takeNewestMemory(builtIn("2.0")))
+        assertArrayEquals(bytes(2), read(mine))
+        assertTrue("a safety copy of both", p.history.list("synth").map { it.sha256 }
+            .containsAll(listOf(FlashFile.sha256(bytes(1)), FlashFile.sha256(bytes(2)))))
+        // the built-in one played on; a later download goes on from it, not from the old download's file
+        write(bytes(3), mine, "2.0", 10.0)
+        assertTrue(p.safety.takeNewestMemory(download("3.0")))
+        assertArrayEquals(bytes(3), read(theirs))
+        assertEquals("(the boot sees a version change)", "2.0", FlashFile.meta(theirs)!!.version)
+        // its own is the latest: it stays
+        write(bytes(4), theirs, "3.0", 20.0)
+        assertFalse(p.safety.takeNewestMemory(download("3.0")))
+        // an older version doesn't take a newer one's
+        assertFalse(p.safety.takeNewestMemory(builtIn("2.0")))
+        assertArrayEquals(bytes(3), read(mine))
+        // nor is a blank one taken
+        write(ByteArray(4096) { if (it < 100) 0 else 0xFF.toByte() }, mine, "2.0", 60.0)
+        assertFalse(p.safety.takeNewestMemory(download("3.0")))
+        assertArrayEquals(bytes(4), read(theirs))
+        // a small project in a big memory is not a blank one
+        val sparse = ByteArray(1 shl 20) { if (it < 512) (it * 7 + 6).toByte() else 0xFF.toByte() }
+        write(sparse, mine, "2.0", 90.0)
+        assertTrue(FlashFile.looksErased(sparse))
+        assertTrue(p.safety.takeNewestMemory(download("3.0")))
+        assertArrayEquals(sparse, read(theirs))
+        // one from before the sidecars (no version known) counts as fine; its file's date decides
+        FlashFile.remove(mine)
+        write(bytes(7), mine, null, 0.0)
+        mine.setLastModified(((t + 1000) * 1000).toLong())
+        assertTrue(p.safety.takeNewestMemory(download("3.0")))
+        assertArrayEquals(bytes(7), read(theirs))
+        // Start fresh on the download: the built-in one's doesn't come back
+        write(bytes(5), mine, "2.0", 2000.0)
+        p.safety.reset(download("3.0"))
+        assertFalse(p.safety.takeNewestMemory(download("3.0")))
+        assertNull(read(theirs))
+        assertNull(read(mine))
+        assertTrue(p.history.list("synth").any { it.sha256 == FlashFile.sha256(bytes(5)) })
+    }
+
+    /** a look at an older version (its boot, its save on leaving) doesn't make its memory the one written last */
+    @Test fun aMemorySavedUnchangedKeepsItsDate() {
+        val p = Player(tempDir())
+        p.firmwares["synth"] = DataSafety.Firmware("synth", "synth", "Synth", "native", "2.0")
+        p.firmwares["rfm1-synth"] = DataSafety.Firmware("rfm1-synth", "synth", "Synth", "wasm", "3.0")
+        val mine = p.file("synth")
+        val theirs = p.file("rfm1-synth")
+        val t = System.currentTimeMillis() / 1000.0
+        FlashFile.write(image(1), mine, "synth", "1.0", now = t - 500)
+        FlashFile.write(image(2), theirs, "synth", "3.0", now = t - 400)
+        fun save(d: ByteArray) = FlashFile.write(d, mine, "synth", "2.0", now = FlashFile.changed(d, mine))     // (CoreFlash.write)
+        p.safety.checkVersion("synth")                          // (its first boot as 2.0)
+        assertEquals("2.0", FlashFile.meta(mine)!!.version)
+        save(image(1))
+        assertEquals(t - 500, FlashFile.meta(mine)!!.date, 0.01)
+        assertFalse(p.safety.takeNewestMemory("rfm1-synth"))
+        assertArrayEquals(image(2), FlashFile.read(theirs, 0).data)
+        // played: the latest
+        save(image(3))
+        assertTrue(FlashFile.meta(mine)!!.date >= t)
+        assertTrue(p.safety.takeNewestMemory("rfm1-synth"))
+        assertArrayEquals(image(3), FlashFile.read(theirs, 0).data)
     }
 }

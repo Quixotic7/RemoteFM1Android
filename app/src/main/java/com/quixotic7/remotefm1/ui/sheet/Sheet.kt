@@ -9,6 +9,7 @@
 // is asked again in the row itself.
 package com.quixotic7.remotefm1.ui.sheet
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -30,6 +31,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -44,6 +46,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,6 +58,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -404,15 +410,40 @@ fun SheetStepper(title: String, value: Int, range: IntRange, divider: Boolean = 
     }
 }
 
+/** the sheet's page is the one in front: the system's back does what its back row does */
+val LocalSheetBack = compositionLocalOf { false }
+
+/** how far the sheet's page is scrolled (kept by AppUi, so the sheet opens where it was closed) */
+val LocalSheetScroll = compositionLocalOf<ScrollState?> { null }
+
+@Composable
+fun sheetScroll(): ScrollState = LocalSheetScroll.current ?: rememberScrollState()
+
 /** a sub-page of the sheet: "‹ back" and a title, then its content (scrolls) */
 @Composable
-fun SheetPage(title: String, backTitle: String = "Controls", back: () -> Unit, scroll: ScrollState = rememberScrollState(),
-              trailing: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+fun SheetPage(title: String, backTitle: String = "Controls", back: () -> Unit, scroll: ScrollState = sheetScroll(),
+              trailing: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) =
+    SheetFrame(title, backTitle, back, trailing) { m ->
+        Column(m.verticalScroll(scroll).padding(bottom = 12.dp), content = content)
+    }
+
+/** the same for a long list: only the rows on the screen are made (some 300 firmwares) */
+@Composable
+fun LazySheetPage(title: String, backTitle: String = "Controls", back: () -> Unit, state: LazyListState,
+                  trailing: (@Composable () -> Unit)? = null, content: LazyListScope.() -> Unit) =
+    SheetFrame(title, backTitle, back, trailing) { m ->
+        LazyColumn(m, state, contentPadding = PaddingValues(bottom = 12.dp), content = content)
+    }
+
+@Composable
+private fun SheetFrame(title: String, backTitle: String, back: () -> Unit, trailing: (@Composable () -> Unit)?,
+                       body: @Composable (Modifier) -> Unit) {
     // (iOS 498b969) the sheet keeps its height with the keyboard up: the list ends where the keys begin, so what a
     // search finds isn't under them (the window isn't resized: edge to edge)
     val ime = WindowInsets.ime.getBottom(LocalDensity.current)
     var below by remember { mutableIntStateOf(0) }              // px from the page's bottom to the window's
     val covered = with(LocalDensity.current) { maxOf(0, ime - below).toDp() }
+    BackHandler(LocalSheetBack.current) { back() }
     Column(Modifier.fillMaxSize().onGloballyPositioned { c ->
         below = (c.findRootCoordinates().size.height - (c.positionInRoot().y + c.size.height)).toInt()
     }) {
@@ -428,8 +459,7 @@ fun SheetPage(title: String, backTitle: String = "Controls", back: () -> Unit, s
                                    letterSpacing = (-0.4).sp, color = Palette.sheetText))
             trailing?.invoke()
         }
-        Column(Modifier.weight(1f).fillMaxWidth().padding(bottom = covered).verticalScroll(scroll).padding(bottom = 12.dp),
-               content = content)
+        body(Modifier.weight(1f).fillMaxWidth().padding(bottom = covered))
     }
 }
 
@@ -461,14 +491,15 @@ fun SheetAsk(question: String, action: String, cancel: () -> Unit, confirm: () -
     }
 }
 
-/** a question in one row (Delete X?): Cancel and the red button */
+/** a question in one row (Delete X?): Cancel and the red button ([removes] false: nothing is taken away, the accent) */
 @Composable
-fun SheetConfirmRow(question: String, action: String, cancel: () -> Unit, confirm: () -> Unit) {
+fun SheetConfirmRow(question: String, action: String, cancel: () -> Unit, removes: Boolean = true, confirm: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(question, Modifier.weight(1f), style = ui(13, 600), maxLines = 2)
         SheetButton("Cancel", action = cancel)
-        Pill(action, Palette.red, Color.White, Modifier.testTag("ask-confirm"), confirm)
+        Pill(action, if (removes) Palette.red else Palette.sheetAccent, if (removes) Color.White else Palette.sheetBackground,
+             Modifier.testTag("ask-confirm"), confirm)
     }
 }
 

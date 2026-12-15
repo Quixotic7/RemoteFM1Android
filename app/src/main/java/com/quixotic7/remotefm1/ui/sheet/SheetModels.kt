@@ -24,7 +24,9 @@ data class FirmwareEntry(
     val imported: Boolean = false,
     val license: String = "",
     val family: String = "",     // (the search box finds a firmware by it too)
-)
+) {
+    constructor(c: com.quixotic7.remotefm1.firmware.CoreInfo) : this(c.id, c.firmwareID, c.name, c.version, c.imported, c.license, c.family)
+}
 
 /** what the Firmware page's card says about a firmware (iOS FirmwareInfo) */
 data class FirmwareCard(

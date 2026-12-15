@@ -48,6 +48,8 @@ class AudioInTest {
     @Test fun theManifestSaysItWantsInput() {
         name = "ain_manifest"
         assertEquals("wants", 1, RfmEngine.audioInOf(cart().path))
+        assertEquals("the app's reading of the manifest agrees", 1, FantasyCfw.audioIn(cart()))
+        assertEquals(0, FantasyCfw.audioIn(FirmwareTestFiles.amb(ctx)))
         assertEquals("a built-in style file without ain1", 0, RfmEngine.audioInOf(FirmwareTestFiles.amb(ctx).path))
         r.put("pass", true)
     }

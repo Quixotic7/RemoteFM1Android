@@ -31,7 +31,7 @@ class MoveFirmwareBridge(private val m: AppModel, private val main: Handler) : M
         if (g != thumbGen) { thumbs.clear(); thumbGen = g }
         return MoveCatalog.build(cores, FirmwareListing.addedDates(fw.library.files.value),
             fw.store.list(cores.filter { !it.imported }), { fw.store.state(it) }, fw.store.details,
-            virtualOf = { c -> c.imported && runCatching { fw.library.details(c.sha256).fantasy.virtual }.getOrDefault(false) },
+            virtualOf = { c -> c.imported && runCatching { fw.library.isVirtual(c.sha256) }.getOrDefault(false) },
             thumb = ::thumb)
     }
 

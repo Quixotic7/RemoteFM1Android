@@ -103,8 +103,7 @@ object Transfers {
                 m.refreshCatalog()
                 r.onSuccess { a.transfer = it; a.transferNote = "" }
                     .onFailure { e -> a.transfer = null; a.transferNote = "$name wasn't read: ${e.message}" }
-                a.page = SheetPageId.TRANSFER
-                a.ui.sheetOpen = true
+                a.openSheet(SheetPageId.TRANSFER)
             }
         }
     }

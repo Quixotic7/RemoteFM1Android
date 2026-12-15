@@ -47,6 +47,7 @@ PHONE=(
     "phone-screen|$E --es view screen"
     "phone-sheet|$E --es view full --ez sheet true"
     "phone-sheet-firmware|$E --es view full --es sheetpage firmware"
+    "phone-sheet-playing|$E --es view full --es sheetpage playing"
     "phone-sheet-settings|$E --es view full --es sheetpage settings"
     "phone-sheet-midi|$E --es view full --es sheetpage midi"
     "phone-states|$E --es view full --es sheetpage states"

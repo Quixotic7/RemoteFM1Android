@@ -8,6 +8,8 @@ package com.quixotic7.remotefm1.ui
 
 import android.content.Context
 import android.os.Bundle
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -78,7 +80,8 @@ data class UiLaunch(
 
 /** the sheet's pages (null: its main page, "Controls") */
 enum class SheetPageId(val raw: String) {
-    FIRMWARE("firmware"), ABOUT("about"), STATES("states"), SAFETY("safetycopies"), GET_FIRMWARE("getfirmware"),
+    FIRMWARE("firmware"), PLAYING("playing"),           // the list of firmwares; the playing one's own page
+    ABOUT("about"), STATES("states"), SAFETY("safetycopies"), GET_FIRMWARE("getfirmware"),
     MIDI("midi"), AUDIO_OUTPUT("audiooutput"), SETTINGS("settings"), INSTALL("install"), CART("cart"),
     MIDI_INPUT("midiinput"), KEY_CHANNEL("keychannel"), MIDI_MODE("midimode"),
     TRANSFER("transfer"),
@@ -108,7 +111,22 @@ class AppUi(ctx: Context, val model: AppModel, val launch: UiLaunch) {
     var pickBackground: (() -> Unit)? = null
     var skinFailed by mutableStateOf(false)
     val protector = ScreenProtector(prefs)
-    var page by mutableStateOf<SheetPageId?>(null)
+    private var pageNow by mutableStateOf<SheetPageId?>(null)
+    var page: SheetPageId?
+        get() = pageNow
+        set(p) {
+            if (p == SheetPageId.FIRMWARE || p == SheetPageId.GET_FIRMWARE) firmwareHome = p
+            catalogItem = null
+            pageNow = p
+        }
+    /** the firmware whose page Get firmware shows (null: its list) */
+    var catalogItem by mutableStateOf<String?>(null)
+        private set
+    /** the firmware list last shown (Firmware or Get firmware): the status row's firmware name opens it again */
+    private var firmwareHome = SheetPageId.FIRMWARE
+    /** where the playing firmware's page goes back to: the list it was picked in */
+    var playingBack by mutableStateOf(SheetPageId.FIRMWARE)
+        private set
     var overlay by mutableStateOf<Overlay?>(null)
     /** where States and Safety copies go back to (null: the main page) */
     var dataBack by mutableStateOf<SheetPageId?>(SheetPageId.FIRMWARE)
@@ -119,6 +137,19 @@ class AppUi(ctx: Context, val model: AppModel, val launch: UiLaunch) {
     val deviceWord: String = if (ctx.resources.configuration.smallestScreenWidthDp >= 600) "tablet" else "phone"
     /** (F) the firmware lists' sort and Get firmware's filter */
     val listPrefs = FirmwareListPrefs.of(ctx)
+    /** how far the two firmware lists are scrolled: back, and the sheet opened again, return there (the owner,
+     *  2026-12-14; not kept between launches) */
+    val firmwareList = LazyListState()
+    val catalogList = LazyListState()
+    /** the other pages' (Get firmware: a firmware's page) */
+    private val scrolls = HashMap<SheetPageId?, ScrollState>()
+
+    /** what pulling the sheet down opens: where it was when closed (the owner, 2026-12-14). Only what was reached by
+     *  pulling it down counts; the firmware's name has the two lists (firmwareHome) */
+    private class Place(val page: SheetPageId?, val catalogItem: String?, val dataBack: SheetPageId?, val playingBack: SheetPageId,
+                        val cartBack: SheetPageId, val scroll: ScrollState)
+    private var controls: Place? = null
+    private var pulledDown = false
     /** (F) the firmware sidebar (a swipe in from the left edge) */
     var sidebarOpen by mutableStateOf(false)
     /** (F) an opened .rfm1transfer: what came in, or why it wasn't read (the From another device page) */
@@ -139,8 +170,8 @@ class AppUi(ctx: Context, val model: AppModel, val launch: UiLaunch) {
     var fm1: FM1PagesModel = appFm1
     /** (the cartridge page) Replace…: the bank slot the picked file goes to; null: added to the list */
     var cartReplaceSlot: Int? = null
-    /** (dc771c8) where the cartridge page goes back to: Settings, or Firmware when opened as RemoteFM1's editor */
-    var cartBackTitle by mutableStateOf("Settings")
+    /** (dc771c8) where the cartridge page goes back to: Settings, or the playing firmware's page as RemoteFM1's editor */
+    var cartBack by mutableStateOf(SheetPageId.SETTINGS)
     /** the Firmware page's roulette (the dice in its header) */
     val roulette = RouletteUi(ctx, launch.roulette || launch.rouletteSpin).also { it.spinOnLaunch = launch.rouletteSpin }
 
@@ -154,6 +185,7 @@ class AppUi(ctx: Context, val model: AppModel, val launch: UiLaunch) {
         launch.protector?.let { protector.set(it) }
         launch.peel?.let { protector.startFold = it }
         page = SheetPageId.of(launch.sheetPage)
+        pulledDown = launch.sheet && page == null
         if (launch.sheet || page != null) ui.sheetOpen = true
         if (launch.themeEditor) ui.editorOpen = true
         if (launch.displayAlone) ui.displayAlone = true
@@ -171,7 +203,7 @@ class AppUi(ctx: Context, val model: AppModel, val launch: UiLaunch) {
         }
     }
 
-    val current: FirmwareEntry? get() = firmware.entries.firstOrNull { it.id == model.selected }
+    val current: FirmwareEntry? get() = model.current?.let { FirmwareEntry(it) }
 
     /** (iOS ca42bbc) the image behind the faceplate: the playing firmware's own skin, else the user's background */
     val skin: com.quixotic7.remotefm1.ui.theme.Skin?
@@ -195,9 +227,78 @@ class AppUi(ctx: Context, val model: AppModel, val launch: UiLaunch) {
     // (G, iOS 391497e: no page reads what moves at every 66 ms poll) set by the model only on change
     val running: Boolean get() = model.coreRunning
 
-    fun openSheet(p: SheetPageId? = null) {
+    /** the status row's firmware name: the firmware list last shown, where it was */
+    fun openFirmwareList() = openSheet(firmwareHome)
+
+    /** the playing firmware's own page, back to [from] (the list it was picked in) */
+    fun openPlaying(from: SheetPageId) {
+        playingBack = from
+        enter(SheetPageId.PLAYING)
+    }
+
+    /** RemoteFM1's editor: the cartridge page, back to the playing firmware's */
+    fun openCartEditor() {
+        cartBack = SheetPageId.PLAYING
+        enter(SheetPageId.CART)
+    }
+
+    /** a back row's title: the page it goes to */
+    fun backTitle(to: SheetPageId?): String = when (to) {
+        null -> "Controls"
+        SheetPageId.PLAYING -> current?.name ?: "Firmware"
+        SheetPageId.GET_FIRMWARE -> "Get firmware"
+        SheetPageId.SETTINGS -> "Settings"
+        else -> "Firmware"
+    }
+
+    fun scrollOf(p: SheetPageId?): ScrollState = scrolls.getOrPut(p) { ScrollState(0) }
+
+    /** a page opened from the one above it: from its top (back to it: where it was) */
+    fun enter(p: SheetPageId) {
+        scrolls[p] = ScrollState(0)
         page = p
+    }
+
+    /** a firmware's page in Get firmware (null: back to the list) */
+    fun openCatalogItem(id: String?) {
+        if (id != null) scrolls[SheetPageId.GET_FIRMWARE] = ScrollState(0)
+        catalogItem = id
+    }
+
+    /** the sheet opened on a page (the firmware lists where they were) */
+    fun openSheet(p: SheetPageId? = null) = openSheet {
+        if (p == null || p == SheetPageId.FIRMWARE || p == SheetPageId.GET_FIRMWARE) page = p else enter(p)
+    }
+
+    /** the sheet opened on the page [go] goes to */
+    fun openSheet(go: () -> Unit) {
+        leaveControls()
+        pulledDown = false
+        go()
         ui.sheetOpen = true
+    }
+
+    /** the sheet pulled down: on the page it was closed on, scrolled as it was */
+    fun pullDown() {
+        leaveControls()
+        pulledDown = true
+        val c = controls
+        page = c?.page
+        if (c != null) {
+            catalogItem = c.catalogItem
+            dataBack = c.dataBack
+            playingBack = c.playingBack
+            cartBack = c.cartBack
+            scrolls[c.page] = c.scroll
+        }
+        saveOpen = false
+        ui.sheetOpen = true
+    }
+
+    private fun leaveControls() {
+        if (!pulledDown) return
+        controls = if (page == SheetPageId.TRANSFER) null
+            else Place(page, catalogItem, dataBack, playingBack, cartBack, scrollOf(page))
     }
 
     fun closeSheet() {
@@ -208,7 +309,7 @@ class AppUi(ctx: Context, val model: AppModel, val launch: UiLaunch) {
     fun openData(p: SheetPageId, from: SheetPageId?, saving: Boolean = false) {
         dataBack = from
         saveOpen = saving
-        page = p
+        enter(p)
     }
 
     fun useButtonNames(on: Boolean) {

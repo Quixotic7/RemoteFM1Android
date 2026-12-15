@@ -193,7 +193,7 @@ class AppScreenTest {
         tick()
         assertEquals(com.quixotic7.remotefm1.ui.SheetPageId.FIRMWARE, rule.activity.appUi.page)
         assertTrue(rule.activity.appUi.ui.sheetOpen)
-        rule.onNodeWithTag("firmware-card", useUnmergedTree = true).assertExists()
+        rule.onNodeWithTag("row-playing").assertExists()
     }
 
     @Test fun aTouchKeyReachesTheCore() {

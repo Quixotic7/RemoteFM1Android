@@ -150,7 +150,7 @@ class CoreFlash(
         val version = versionOf(id) ?: ""
         io.execute {
             try {
-                FlashFile.write(data, f, firmwareID = idOf(id), version = version)
+                FlashFile.write(data, f, firmwareID = idOf(id), version = version, now = FlashFile.changed(data, f))
                 lastError = ""
                 onWritten?.let { runCatching { it(id, data) } }
             } catch (e: Exception) {

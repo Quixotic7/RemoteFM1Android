@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 RemoteFM1 contributors
 // Ported from RemoteFM1IOS edf2039 RFMKit/Sources/RFMKit/CorePlayer.swift (the data part: write's rolling copy,
-// checkVersion, adoptBuiltInFlash, safetyCopy, resetFlash, restore, noteSave / wipedCopy / answerWiped, saveState,
+// checkVersion, takeNewestMemory, dropOtherMemory, safetyCopy, resetFlash, restore, noteSave / wipedCopy / answerWiped, saveState,
 // loadState, currentFlashes) as plain functions the player calls; the core itself (unload, boot, MASTER) stays the
 // player's (AppModel with CoreFlash).
 //
@@ -10,6 +10,7 @@
 package com.quixotic7.remotefm1.data
 
 import com.quixotic7.remotefm1.FlashFile
+import com.quixotic7.remotefm1.firmware.FirmwareVersion
 import java.io.File
 
 class DataSafety(
@@ -62,7 +63,9 @@ class DataSafety(
         if (m != null && copy != null && !FlashFile.looksErased(bytes)) synchronized(lock) { watch = Triple(key, copy, 6) }
         DataFiles.log("flash ${file.name}: ${reason.text}: a safety copy")
         runCatching {
-            FlashFile.writeMeta(FlashFile.Meta(f.firmwareID, f.version, bytes.size, FlashFile.sha256(bytes), DataDates.now()), file)
+            // (its date kept: the memory is the same, only the version named is this one's)
+            val date = m?.date ?: (file.lastModified() / 1000.0)
+            FlashFile.writeMeta(FlashFile.Meta(f.firmwareID, f.version, bytes.size, FlashFile.sha256(bytes), date), file)
         }
     }
 
@@ -89,21 +92,43 @@ class DataSafety(
         return if (restore) c else null
     }
 
+    /** the firmware's other memory file: a built-in core keeps its memory as <id>.bin, every imported version of the
+     *  same firmware as rfm1-<id>.bin */
+    private fun otherFlashFile(f: Firmware): File =
+        File(flashFile(f.key).parentFile, if (f.kind == "wasm") "${f.firmwareID}.bin" else "rfm1-${f.firmwareID}.bin")
+
     /**
-     * (a boot of an imported firmware with no memory of its own) a built-in core of the same firmware that this build
-     * no longer has left its memory as <firmware id>.bin: it becomes this one's (copied, the old file kept, a safety
-     * copy taken). [hasBuiltIn]: the catalog still has that built-in core (then nothing is done).
+     * (a boot, before its flash file is read; the queued writes on disk: CoreFlash.flush; iOS f2e78f5) the memory
+     * written last becomes this one's: an update from Get firmware goes on from the built-in core it replaces, and the
+     * built-in core of a newer app from the download played until then (the lists show only one of them, so what was
+     * played seemed gone). Copied, with a safety copy of both. Not when a newer version than this one wrote it (an
+     * older one may reset it), nor a blank one. True: taken.
      */
-    fun adoptBuiltInFlash(f: Firmware, hasBuiltIn: Boolean) {
-        val to = flashFile(f.key)
-        if (f.kind != "wasm" || to.exists() || hasBuiltIn) return
-        val old = File(to.parentFile, "${f.firmwareID}.bin")
-        val d = FlashFile.read(old, 0).data?.takeIf { it.isNotEmpty() } ?: return
-        val from = FlashFile.meta(old)?.version ?: ""
-        history.record(d, f.firmwareID, from,
-            FlashHistory.Reason.BeforeUpdate(if (from.isEmpty()) "built in" else "built in $from", f.version))
-        runCatching { FlashFile.write(d, to, f.firmwareID, from) }
-            .onFailure { DataFiles.log("flash: adopting ${old.name}: $it") }
+    fun takeNewestMemory(key: String): Boolean {
+        val f = firmwareOf(key) ?: return false
+        val own = flashFile(key)
+        val other = otherFlashFile(f)
+        fun date(x: File) = FlashFile.meta(x)?.date ?: (x.lastModified() / 1000.0)
+        // (blank: every byte. Not looksErased, 99 %: a small project in 1 MB is that)
+        val d = FlashFile.read(other, 0).data?.takeIf { b -> b.any { it != 0xFF.toByte() && it != 0.toByte() } } ?: return false
+        if (own.exists() && date(other) <= date(own)) return false
+        val was = FlashFile.meta(other)?.version ?: ""
+        if (was.isNotEmpty() && FirmwareVersion.less(f.version, was)) return false
+        val reason = FlashHistory.Reason.BeforeUpdate(was.ifEmpty { if (f.kind == "wasm") "built in" else "imported" }, f.version)
+        FlashFile.read(own, 0).data?.let { history.record(it, f.firmwareID, FlashFile.meta(own)?.version ?: "", reason) }
+        history.record(d, f.firmwareID, was, reason)
+        return runCatching { FlashFile.write(d, own, f.firmwareID, was) }                // (the boot sees the version change)
+            .onSuccess { DataFiles.log("flash: ${f.name} ${f.version} goes on from ${other.name}") }
+            .onFailure { DataFiles.log("flash: taking ${other.name}: $it") }.isSuccess
+    }
+
+    /** (a reset) the firmware's other memory file gone too, a safety copy kept: the clean start would take it */
+    private fun dropOtherMemory(key: String) {
+        val f = firmwareOf(key) ?: return
+        val other = otherFlashFile(f)
+        val d = FlashFile.read(other, 0).data ?: return
+        history.record(d, f.firmwareID, FlashFile.meta(other)?.version ?: "", FlashHistory.Reason.BeforeReset)
+        FlashFile.remove(other)
     }
 
     // ---- risky steps (the player saves the running flash first: CoreFlash.saveNow, then flush)
@@ -121,12 +146,14 @@ class DataSafety(
         history.list(firmwareOf(key)?.firmwareID ?: key)
 
     /**
-     * Reset firmware…: a safety copy ("before reset"), then the flash file, .prev and sidecar removed. The player
+     * Reset firmware…: a safety copy ("before reset"), then the flash file, .prev and sidecar removed, its other
+     * memory file too (a download's or the built-in core's). The player
      * unloads the core before (CoreFlash.unload, flush) and boots it fresh after. Returns the copy (null: none).
      */
     fun reset(key: String): FlashHistory.Snapshot? {
         val copy = safetyCopy(key, FlashHistory.Reason.BeforeReset)
         FlashFile.remove(flashFile(key))
+        dropOtherMemory(key)
         return copy
     }
 

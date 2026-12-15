@@ -9,6 +9,7 @@ package com.quixotic7.remotefm1.firmware
 
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -412,9 +413,10 @@ class FirmwareStoreTest {
         t.files[bad.downloads[0].url] = "junk!".toByteArray()
         val good = entry("amb", "1.3", FakeRfm1.AMB_SHA, amb.size.toLong(), listOf("https://a.test/amb-1.3.rfm1"))
         t.files[good.downloads[0].url] = amb
-        assertEquals(2, s.updateAll(listOf(bad, good)))
+        s.installAll(listOf(bad, good), updating = true)
+        assertEquals("Updated 1 of 2 firmware.", s.message.value)
         assertEquals(listOf(FakeRfm1.AMB_SHA), lib.files.value.map { it.sha256 })
-        assertNull(s.updatingAll.value)
+        assertNull(s.batch.value)
         // an older version installed next to a newer one: said so
         val m = String(FakeRfm1.sections(amb)!!["rfm1"]!!).replace("\"version\":\"1.3\"", "\"version\":\"1.4\"")
             .replace("\"version\": \"1.3\"", "\"version\": \"1.4\"")
@@ -425,6 +427,55 @@ class FirmwareStoreTest {
         assertEquals("1.4", n.version)
         s.install(good)
         assertEquals("Installed AMB-1 1.3 beside the newer one.", s.message.value)
+    }
+
+    /** Install all (iOS 499d9b3): one that fails doesn't stop the rest, three in a row do; a file checked before isn't
+     *  read again */
+    @Test fun installAll() {
+        val lib = library()
+        lib.sync()
+        val t = transport()
+        val s = store(lib, t)
+        val m = String(FakeRfm1.sections(amb)!!["rfm1"]!!).replace("\"amb\"", "\"bma\"")
+        val body = byteArrayOf(4) + "rfm1".toByteArray() + m.toByteArray()
+        val list = listOf(entry("amb", "1.3", FakeRfm1.AMB_SHA, amb.size.toLong(), listOf("https://a.test/amb.rfm1")),
+            entry("gone", "1.0", "", 0, listOf("https://a.test/gone.rfm1")),
+            entry("bma", "1.3", "", 0, listOf("https://a.test/bma.rfm1")))
+        t.files[list[0].downloads[0].url] = amb
+        t.files[list[2].downloads[0].url] = amb + byteArrayOf(0) + leb(body.size) + body
+        val checks = FakeRfm1.checks
+        s.installAll(list)
+        assertNull(s.batch.value)
+        assertFalse(s.busy)
+        assertEquals(setOf("amb", "bma"), lib.files.value.map { it.coreID }.toSet())
+        assertEquals("Installed 2 of 3 firmware.", s.message.value)
+        assertTrue(s.failure.value, s.failure.value.startsWith("1 didn't install. "))
+        assertEquals("each new file read once", checks + 2, FakeRfm1.checks)
+        // (back to the app, the next launch)
+        val before = lib.files.value
+        lib.sync()
+        assertEquals(before, library().sync())
+        assertEquals(checks + 2, FakeRfm1.checks)
+        assertEquals(InstallState.Installed("1.3"), s.state(list[0]))
+        assertEquals(InstallState.NotInstalled, s.state(list[1]))
+        // no connection: it gives up after three
+        t.offline = true
+        t.started = 0
+        s.installAll((1..9).map { entry("x$it", "1.0", "", 0, listOf("https://a.test/x$it.rfm1")) })
+        assertEquals(3, t.started)
+        assertEquals("Installed 0 of 9 firmware.", s.message.value)
+        assertTrue(s.failure.value, s.failure.value.startsWith("3 didn't install. "))
+        // stopped: the download it is at, and the rest
+        t.offline = false
+        t.hang = true
+        t.started = 0
+        val run = kotlin.concurrent.thread { s.installAll(list.map { it.copy(id = "y" + it.id) }) }
+        while (t.started == 0) Thread.sleep(5)
+        s.stopAll()
+        run.join(5000)
+        assertEquals(1, t.started)
+        assertFalse(s.busy)
+        assertEquals("", s.failure.value)
     }
 
     private fun leb(v: Int): ByteArray {

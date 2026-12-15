@@ -29,7 +29,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -37,11 +37,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,9 +76,14 @@ import com.quixotic7.remotefm1.ui.faceplate.PanelChip
 import com.quixotic7.remotefm1.ui.sheet.FirmwareEntry
 import com.quixotic7.remotefm1.ui.sheet.FirmwareThumb
 import com.quixotic7.remotefm1.ui.sheet.Glyph
+import com.quixotic7.remotefm1.ui.sheet.LazySheetPage
+import com.quixotic7.remotefm1.ui.sheet.LocalSheetBack
+import com.quixotic7.remotefm1.ui.sheet.LocalSheetScroll
 import com.quixotic7.remotefm1.ui.sheet.SafetyItem
 import com.quixotic7.remotefm1.ui.sheet.SheetAsk
+import com.quixotic7.remotefm1.ui.sheet.sheetScroll
 import com.quixotic7.remotefm1.ui.sheet.SheetButton
+import com.quixotic7.remotefm1.ui.sheet.SheetConfirmRow
 import com.quixotic7.remotefm1.ui.sheet.SheetHeader
 import com.quixotic7.remotefm1.ui.sheet.SheetList
 import com.quixotic7.remotefm1.ui.sheet.SheetNote
@@ -92,6 +99,7 @@ import com.quixotic7.remotefm1.ui.sheet.ViewTiles
 import com.quixotic7.remotefm1.ui.sheet.divider
 import com.quixotic7.remotefm1.ui.sheet.ui
 import com.quixotic7.remotefm1.ui.theme.Palette
+import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
 
@@ -99,10 +107,12 @@ import java.util.Date
 @Composable
 fun SheetContent(a: AppUi) {
     AnimatedContent(a.page, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, label = "sheetpage") { p ->
-        Box(Modifier.fillMaxSize()) {
+        val front = p == a.page && a.ui.sheetOpen && a.overlay == null && !a.ui.editorOpen && !a.ui.displayAlone
+        CompositionLocalProvider(LocalSheetBack provides front, LocalSheetScroll provides remember { a.scrollOf(p) }) { Box(Modifier.fillMaxSize()) {
             when (p) {
                 null -> MainSheet(a)
                 SheetPageId.FIRMWARE -> FirmwarePage(a)
+                SheetPageId.PLAYING -> PlayingPage(a)
                 SheetPageId.ABOUT -> AboutPage(a)
                 SheetPageId.STATES -> StatesPage(a)
                 SheetPageId.SAFETY -> SafetyPage(a)
@@ -118,10 +128,10 @@ fun SheetContent(a: AppUi) {
                 SheetPageId.MOVE -> MovePage(a)
                 SheetPageId.INSTALL -> a.fm1.installPage?.invoke { a.page = SheetPageId.SETTINGS }
                     ?: LaterPage("Install RemoteFM1", "Settings", "Installing RemoteFM1 on the FM-1 comes with milestone A7.") { a.page = SheetPageId.SETTINGS }
-                SheetPageId.CART -> a.fm1.cartPage?.invoke { a.page = if (a.cartBackTitle == "Firmware") SheetPageId.FIRMWARE else SheetPageId.SETTINGS }
+                SheetPageId.CART -> a.fm1.cartPage?.invoke { a.page = a.cartBack }
                     ?: LaterPage("Send a DX7 cartridge", "Settings", "Sending cartridges comes with milestone A7.") { a.page = SheetPageId.SETTINGS }
             }
-        }
+        } }
     }
 }
 
@@ -139,9 +149,8 @@ private fun MainSheet(a: AppUi) {
     val m = a.model
     Column(Modifier.fillMaxSize()) {
         SheetHeader("Controls") { a.closeSheet() }
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 8.dp)) {
-            SheetSectionTitle(a.current?.let { "${it.name} ${it.version}" } ?: "Firmware", top = 18)
-            DataRows(a, from = null)
+        Column(Modifier.weight(1f).verticalScroll(sheetScroll()).padding(bottom = 8.dp)) {
+            Box(Modifier.padding(top = 12.dp)) { Column { DataRows(a, from = null) } }
             // (F, iOS 836a983: was "Sound source", read as where the sound comes out. This picks where the firmware
             // runs; where the sound comes out is Audio output, right under it)
             SheetSectionTitle("Firmware runs on")
@@ -160,7 +169,7 @@ private fun MainSheet(a: AppUi) {
             } else {
                 SheetList(Modifier.padding(top = 10.dp)) {
                     SheetRow("Audio output", value = AudioRoute.kindTitle(m.pickable, m.outputPick), divider = false, tag = "row-output-main") {
-                        a.page = SheetPageId.AUDIO_OUTPUT
+                        a.enter(SheetPageId.AUDIO_OUTPUT)
                     }
                 }
             }
@@ -176,9 +185,8 @@ private fun MainSheet(a: AppUi) {
             SheetSectionTitle("Background")
             com.quixotic7.remotefm1.ui.sheet.SkinSettings(a.skins, a.pickBackground?.let { p -> { a.skinFailed = false; p() } }, a.skinFailed)
             SheetList(Modifier.padding(top = 20.dp)) {
-                SheetRow("Firmware", value = a.current?.name ?: "–", badge = a.firmware.updates, tag = "row-firmware") { a.page = SheetPageId.FIRMWARE }
-                SheetRow("MIDI & audio", tag = "row-midi") { a.page = SheetPageId.MIDI }
-                SheetRow("Settings", divider = false, tag = "row-settings") { a.page = SheetPageId.SETTINGS }
+                SheetRow("MIDI & audio", tag = "row-midi") { a.enter(SheetPageId.MIDI) }
+                SheetRow("Settings", divider = false, tag = "row-settings") { a.enter(SheetPageId.SETTINGS) }
             }
             if (m.message.isNotEmpty()) SheetNote(m.message, Palette.orange)
         }
@@ -202,6 +210,10 @@ private fun DataRows(a: AppUi, from: SheetPageId?) {
     val d = a.data
     var asking by remember { mutableStateOf(false) }
     SheetList {
+        if (from == null) {                                     // (Controls: the list first, the testers' way in here)
+            SheetRow("Firmware", value = a.current?.let { "${it.name} ${it.version}" } ?: "–", badge = a.firmware.updates,
+                     tag = "row-firmware") { a.page = SheetPageId.FIRMWARE }
+        }
         SheetRow("Save state…", chevron = false, enabled = !none, tag = "row-savestate") { a.openData(SheetPageId.STATES, from, saving = true) }
         SheetRow("States", value = "${d.states.size}", enabled = !none, tag = "row-states") { a.openData(SheetPageId.STATES, from) }
         SheetRow("Safety copies", value = "${d.safetyCopies.size}", enabled = !none, tag = "row-safety") { a.openData(SheetPageId.SAFETY, from) }
@@ -232,17 +244,98 @@ private fun FirmwarePage(a: AppUi) {
     val noMatch = searching && builtIn.isEmpty() && imported.isEmpty()
     // (while a search finds something, Get firmware and an empty Built in step aside: the results come first)
     val showGetMore = !searching || noMatch
-    val c = a.current
-    val scroll = rememberScrollState()
-    val getMore: @Composable () -> Unit = {
-        Box(Modifier.padding(top = 14.dp)) {
-            GetMoreButton(toDownload(a), a.firmware.updates) { a.page = SheetPageId.GET_FIRMWARE }
+    val list = a.firmwareList
+    val scope = rememberCoroutineScope()
+    var askCleanUp by remember { mutableStateOf(false) }
+    a.model.fw.store.allVersions.collectAsState().value.size        // (Recently updated's dates)
+    val getMore: LazyListScope.() -> Unit = {
+        item(key = "getmore") {
+            Box(Modifier.padding(top = 14.dp)) {
+                GetMoreButton(toDownload(a), a.firmware.updates) { a.page = SheetPageId.GET_FIRMWARE }
+            }
         }
     }
-    SheetPage(c?.name ?: "Firmware", back = { a.page = null }, scroll = scroll, trailing = { RouletteHeaderButton(a) }) {
+    androidx.compose.runtime.SideEffect { Recompositions.firmwarePage++ }
+    BoxWithConstraints { val width = maxWidth.value
+    LazySheetPage("Firmware", back = { a.page = null }, state = list, trailing = { RouletteHeaderButton(a) }) {
+        // (one item: a lazy list would leave what opens in an empty first one above the screen)
+        item(key = "top") {
+            Column {
+                // the roulette, brought up by the dice in the header
+                androidx.compose.animation.AnimatedVisibility(a.roulette.open) { RoulettePanel(a) }
+                SheetList(Modifier.padding(top = 12.dp)) {
+                    SheetRow("Playing", value = a.current?.let { "${it.name} ${it.version}" } ?: "–", divider = false,
+                             enabled = a.current != null, tag = "row-playing") { a.openPlaying(SheetPageId.FIRMWARE) }
+                }
+            }
+        }
+        // (F, iOS 836a983) the lists sorted; the big Get more firmware button under the built-ins
+        item(key = "sort") {
+            Column {
+                Box(Modifier.fillMaxWidth()) {
+                    SheetSectionTitle("Sort")
+                    BuiltInToggle(!p.hideBuiltIn, Modifier.align(Alignment.BottomEnd)) { p.hideBuiltIn(!p.hideBuiltIn) }
+                }
+                ChipPicker(FirmwareListing.Sort.entries.map { it to it.title }, p.sort, "sort") { p.sort(it) }
+            }
+        }
+        item(key = "search") {
+            FirmwareSearchField(p.query, { p.query = it }, if (p.hideBuiltIn) "Search imported firmware" else "Search firmware",
+                                { scope.launch { list.animateScrollToItem(2) } }, modifier = Modifier.padding(top = 12.dp))
+            if (noMatch) SheetNote("No firmware matches \u201C$q\u201D. Get firmware has more.")
+        }
+        if (!p.hideBuiltIn && !(searching && builtIn.isEmpty())) {
+            item(key = "builtin") { SheetSectionTitle("Built in", top = 14) }
+            firmwareTiles(a, builtIn, width, "b")
+        }
+        if (!p.hideBuiltIn && showGetMore) getMore()
+        item(key = "imported") { SheetSectionTitle("Imported") }
+        firmwareTiles(a, imported, width, "i")
+        item(key = "add") {
+            Column {
+                SheetList {
+                    SheetRow("Add firmware file…", divider = false, enabled = a.firmware.addFirmware != null, tag = "row-addfirmware") {
+                        a.firmware.addFirmware?.invoke()
+                    }
+                }
+                CleanUp(a, askCleanUp) { askCleanUp = it }
+                SheetNote(if (imported.isEmpty()) "Add .rfm1 firmware files here, or open one from a file manager." else
+                              "To delete one, open it: About this firmware has Delete.")
+            }
+        }
+        if (p.hideBuiltIn && showGetMore) getMore()                 // (built in hidden: Get firmware after the imported ones)
+        item(key = "message") { if (m.message.isNotEmpty()) SheetNote(m.message, Palette.orange) }
+    } }
+}
+
+/** Clean up old versions, asked again in place (each update keeps the version before it: these pile up) */
+@Composable
+private fun CleanUp(a: AppUi, asking: Boolean, ask: (Boolean) -> Unit) {
+    val old = a.model.oldVersions
+    if (old == 0 || a.model.cleaning) return
+    Box(Modifier.padding(top = 10.dp)) {
+        if (asking) CleanUpAsk(a, old) { ask(false) }
+        else SheetButton("Clean up old versions ($old)", tag = "clean-up") { ask(true) }
+    }
+    SheetNote("Each update keeps the version before it. This removes those. Your states and sounds stay with the newest " +
+              "version, and a safety copy is kept. Get firmware has old versions again if you need one.")
+}
+
+@Composable
+internal fun CleanUpAsk(a: AppUi, old: Int, done: () -> Unit) = SheetList {
+    SheetConfirmRow("Remove $old old version${if (old == 1) "" else "s"}? States and sounds are kept.", "Remove", done) {
+        done()
+        a.model.cleanUpOldVersions()
+    }
+}
+
+/** the playing firmware: what it is, its editor, its data (back: the list it was picked in, where it was) */
+@Composable
+private fun PlayingPage(a: AppUi) {
+    val m = a.model
+    val c = a.current
+    SheetPage(a.backTitle(SheetPageId.PLAYING), a.backTitle(a.playingBack), back = { a.page = a.playingBack }) {
         androidx.compose.runtime.SideEffect { Recompositions.firmwarePage++ }
-        // the roulette, brought up by the dice in the header
-        androidx.compose.animation.AnimatedVisibility(a.roulette.open) { RoulettePanel(a) }
         if (c != null) {
             FirmwareInfoCard(a, c)
             SheetNote("${c.version}${if (c.imported) " · imported" else " · built in"}${if (a.running) " · running" else ""}")
@@ -258,46 +351,18 @@ private fun FirmwarePage(a: AppUi) {
                 SheetRow("Open its editor", value = "presets, backups", tag = "row-editor") { a.overlay = Overlay.MANAGER }
             } else if (c?.firmwareId == com.quixotic7.remotefm1.cart.CoreCartTransport.FIRMWARE_ID) {
                 SheetRow("Open its editor", value = "DX7 cartridges", tag = "row-editor") {
-                    a.cartBackTitle = "Firmware"; a.page = SheetPageId.CART
+                    a.openCartEditor()
                 }
             }
             if (c != null && com.quixotic7.remotefm1.managers.ManagerList.hasReader(c.firmwareId)) {
                 SheetRow("Screen reader", value = "reads the screen out", tag = "row-reader") { a.overlay = Overlay.READER }
             }
-            SheetRow("About this firmware", enabled = c != null, tag = "row-about") { a.page = SheetPageId.ABOUT }
+            SheetRow("About this firmware", enabled = c != null, tag = "row-about") { a.enter(SheetPageId.ABOUT) }
             SheetRow("Restart the firmware", divider = false, chevron = false, tag = "row-restart") { m.restartFirmware() }
         }
-        Box(Modifier.padding(top = 12.dp)) { Column { DataRows(a, from = SheetPageId.FIRMWARE) } }
+        Box(Modifier.padding(top = 12.dp)) { Column { DataRows(a, from = SheetPageId.PLAYING) } }
         // (a Fantasy CFW that reads files) its RemoteFM1 folder
         c?.let { a.firmware.fantasy(it) }?.takeIf { it.virtual && it.usesFolder }?.let { FantasyFolderSection(a, it) }
-        // (F, iOS 836a983) the lists sorted; the big Get more firmware button under the built-ins
-        a.model.fw.store.allVersions.collectAsState().value.size
-        Box(Modifier.fillMaxWidth()) {
-            SheetSectionTitle("Sort")
-            BuiltInToggle(!p.hideBuiltIn, Modifier.align(Alignment.BottomEnd)) { p.hideBuiltIn(!p.hideBuiltIn) }
-        }
-        ChipPicker(FirmwareListing.Sort.entries.map { it to it.title }, p.sort, "sort") { p.sort(it) }
-        FirmwareSearchField(p.query, { p.query = it }, if (p.hideBuiltIn) "Search imported firmware" else "Search firmware",
-                            scroll, modifier = Modifier.padding(top = 12.dp))
-        if (noMatch) SheetNote("No firmware matches \u201C$q\u201D. Get firmware has more.")
-        if (!p.hideBuiltIn && !(searching && builtIn.isEmpty())) {
-            SheetSectionTitle("Built in", top = 14)
-            FirmwareTileGrid(a, builtIn)
-        }
-        if (!p.hideBuiltIn && showGetMore) getMore()
-        SheetSectionTitle("Imported")
-        if (imported.isNotEmpty()) {
-            FirmwareTileGrid(a, imported)
-            Spacer(Modifier.height(10.dp))
-        }
-        SheetList {
-            SheetRow("Add firmware file…", divider = false, enabled = a.firmware.addFirmware != null, tag = "row-addfirmware") {
-                a.firmware.addFirmware?.invoke()
-            }
-        }
-        SheetNote(if (imported.isEmpty()) "Add .rfm1 firmware files here, or open one from a file manager." else
-                      "Long-press an imported firmware to delete it.")
-        if (p.hideBuiltIn && showGetMore) getMore()                 // (built in hidden: Get firmware after the imported ones)
         if (m.mode != Mode.CORE) {
             SheetNote("The test pattern is on (Settings · Diagnostics): the keys play nothing.")
             Box(Modifier.padding(top = 8.dp)) { SheetButton("Run the firmware") { m.useMode(Mode.CORE) } }
@@ -319,7 +384,7 @@ private fun BuiltInToggle(on: Boolean, modifier: Modifier, toggle: () -> Unit) {
     }
 }
 
-/** the running firmware's card at the top of the Firmware page */
+/** the running firmware's card at the top of its page */
 @Composable
 private fun FirmwareInfoCard(a: AppUi, e: FirmwareEntry) {
     val info = a.firmware.card(e)
@@ -361,18 +426,15 @@ private fun FirmwareInfoCard(a: AppUi, e: FirmwareEntry) {
     }
 }
 
-/** the firmware list as a grid of boxes (a tap switches; a long press offers an imported one's Delete inline) */
-@Composable
-private fun FirmwareTileGrid(a: AppUi, cores: List<FirmwareEntry>) {
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val cols = maxOf(1, ((maxWidth.value + 10) / (110 + 10)).toInt()).coerceAtMost(6)
-        val tw = (maxWidth.value - (cols - 1) * 10) / cols
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            for (row in cores.chunked(cols)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    for (c in row) FirmwareTile(a, c, tw)
-                }
-            }
+/** the firmware list as a grid of boxes (a tap plays it and opens its page), [width] dp wide: a lazy item a row */
+private fun LazyListScope.firmwareTiles(a: AppUi, cores: List<FirmwareEntry>, width: Float, key: String) {
+    val cols = maxOf(1, ((width + 10) / (110 + 10)).toInt()).coerceAtMost(6)
+    val tw = (width - (cols - 1) * 10) / cols
+    val rows = cores.chunked(cols)
+    items(rows.size, key = { "$key$it" }, contentType = { "tiles" }) { i ->
+        Row(Modifier.padding(bottom = if (i < rows.size - 1) 12.dp else if (key == "i") 10.dp else 0.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            for (c in rows[i]) FirmwareTile(a, c, tw)
         }
     }
 }
@@ -382,7 +444,7 @@ private fun FirmwareTile(a: AppUi, c: FirmwareEntry, w: Float) {
     val on = c.id == a.model.selected
     val shape = RoundedCornerShape(18.dp)
     Column(Modifier.width(w.dp).clip(shape).background(if (on) Palette.sheetRaised else Palette.sheetSurface)
-        .clickable { a.model.select(c.id) }.testTag("tile-fw-${c.id}").padding(6.dp),
+        .clickable { a.model.select(c.id); a.openPlaying(SheetPageId.FIRMWARE) }.testTag("tile-fw-${c.id}").padding(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box {
             FirmwareThumb(a.firmware.thumbnail(c.firmwareId), c.firmwareId, c.name, 14,
@@ -402,7 +464,7 @@ private fun FirmwareTile(a: AppUi, c: FirmwareEntry, w: Float) {
 @Composable
 private fun AboutPage(a: AppUi) {
     val c = a.current
-    SheetPage("About this firmware", "Firmware", back = { a.page = SheetPageId.FIRMWARE }) {
+    SheetPage("About this firmware", a.backTitle(SheetPageId.PLAYING), back = { a.page = SheetPageId.PLAYING }) {
         if (c == null) return@SheetPage
         val (rows, text) = a.firmware.about(c)
         SheetSectionTitle("${c.name} ${c.version}", top = 12)
@@ -422,20 +484,18 @@ private fun AboutPage(a: AppUi) {
 
 // ---------------------------------------------------------------- States, Safety copies
 
-private val SheetPageId?.backTitle get() = if (this == null) "Controls" else "Firmware"
-
 @Composable
 private fun StatesPage(a: AppUi) {
     val c = a.current
     val d = a.data
-    SheetPage("States", a.dataBack.backTitle, back = { a.page = a.dataBack }) {
+    SheetPage("States", a.backTitle(a.dataBack), back = { a.page = a.dataBack }) {
         SheetSectionTitle(c?.let { "${it.name} ${it.version}" } ?: "Firmware", top = 12)
         StatesList(a, c?.name ?: "", d.states)
         SheetNote("A state is the firmware's memory (its patches, banks, sequences) with MASTER, the octave and the keys' " +
                   "touch, under a name. A state saved here opens in RemoteFM1 on an iPhone or iPad, and the other way. " +
                   "Loading keeps a safety copy of the current memory first. Share… sends one as a .rfm1state file.")
         SheetList(Modifier.padding(top = 12.dp)) {
-            SheetRow("Safety copies", value = "${d.safetyCopies.size}", divider = false) { a.page = SheetPageId.SAFETY; a.saveOpen = false }
+            SheetRow("Safety copies", value = "${d.safetyCopies.size}", divider = false) { a.enter(SheetPageId.SAFETY); a.saveOpen = false }
         }
         if (d.message.isNotEmpty()) SheetNote(d.message)
     }
@@ -528,7 +588,7 @@ private fun NameField(text: String, set: (String) -> Unit, action: String, cance
 private fun SafetyPage(a: AppUi) {
     val d = a.data
     var asking by remember { mutableStateOf<String?>(null) }
-    SheetPage("Safety copies", a.dataBack.backTitle, back = { a.page = a.dataBack }) {
+    SheetPage("Safety copies", a.backTitle(a.dataBack), back = { a.page = a.dataBack }) {
         SheetSectionTitle(a.current?.let { "${it.name} ${it.version}" } ?: "Firmware", top = 12)
         val copies = d.safetyCopies
         if (copies.isEmpty()) {
@@ -568,7 +628,7 @@ private fun MidiAudioPage(a: AppUi) {
     val m = a.model
     val midi = m.midi
     val ms = midi.settings
-    val scroll = rememberScrollState()
+    val scroll = sheetScroll()
     var knobsAt by remember { mutableStateOf(-1) }
     var omxAt by remember { mutableStateOf(-1) }
     // (screenshots: -sheetscroll knobs | omx)
@@ -581,7 +641,7 @@ private fun MidiAudioPage(a: AppUi) {
         SheetList {
             SheetToggle("Sound", m.soundOn, tag = "toggle-sound") { m.setSound(it) }
             SheetRow("Audio output", value = AudioRoute.kindTitle(m.pickable, m.outputPick), divider = false, tag = "row-output") {
-                a.page = SheetPageId.AUDIO_OUTPUT
+                a.enter(SheetPageId.AUDIO_OUTPUT)
             }
         }
         LiveAudioLines(m)
@@ -591,9 +651,9 @@ private fun MidiAudioPage(a: AppUi) {
         SheetNote(AudioRoute.USB_WARNING, if (m.usbAudio) Palette.orange else Palette.sheetMuted)
         SheetSectionTitle("MIDI")
         SheetList {
-            SheetRow("MIDI input", value = midiInputValue(midi.input), tag = "row-midiinput") { a.page = SheetPageId.MIDI_INPUT }
+            SheetRow("MIDI input", value = midiInputValue(midi.input), tag = "row-midiinput") { a.enter(SheetPageId.MIDI_INPUT) }
             KeyChannelRows(ms.keyChannel, ms.keyNotesToFirmware, { midi.update(ms.copy(keyNotesToFirmware = it)) }) {
-                a.page = SheetPageId.KEY_CHANNEL
+                a.enter(SheetPageId.KEY_CHANNEL)
             }
             SheetStepper("Transpose", ms.transpose, -2..2, text = { if (it == 0) "0" else "${if (it > 0) "+" else "−"}${kotlin.math.abs(it)} oct" }) {
                 midi.update(ms.copy(transpose = it))
@@ -610,7 +670,7 @@ private fun MidiAudioPage(a: AppUi) {
         Box(Modifier.onGloballyPositioned { knobsAt = it.positionInParent().y.toInt() }) {
             Column {
                 MidiMapSection(midi.store, ms.useLearnedMap, { midi.update(ms.copy(useLearnedMap = it)) }, a.feed.names,
-                               pickMode = { a.modeSource = it; a.page = SheetPageId.MIDI_MODE }, learn = { midi.startLearn(a.ui) })
+                               pickMode = { a.modeSource = it; a.enter(SheetPageId.MIDI_MODE) }, learn = { midi.startLearn(a.ui) })
             }
         }
         Box(Modifier.onGloballyPositioned { omxAt = it.positionInParent().y.toInt() }) {
@@ -674,7 +734,7 @@ private fun SettingsPage(a: AppUi) {
         SheetNote("Shows 1–16 on the lower keys, for a firmware in a step mode.")
         SheetSectionTitle("Controllers")
         SheetList {
-            SheetRow("Ableton Move", value = moveRowValue(a.model.midi.move), divider = false, tag = "row-move") { a.page = SheetPageId.MOVE }
+            SheetRow("Ableton Move", value = moveRowValue(a.model.midi.move), divider = false, tag = "row-move") { a.enter(SheetPageId.MOVE) }
         }
         SheetNote("An Ableton Move running Move Remote, over Wi-Fi, as this FM-1's controller and sequencer.")
         SheetSectionTitle("Diagnostics")
@@ -684,9 +744,9 @@ private fun SettingsPage(a: AppUi) {
         SheetNote("Diagnostics has the link, the core, the unit's HELLO_R and the test pattern mode.")
         SheetSectionTitle("FM-1 firmware")
         SheetList {
-            SheetRow("Install RemoteFM1 on the FM-1", value = a.fm1.installBadge, tag = "row-install") { a.page = SheetPageId.INSTALL }
+            SheetRow("Install RemoteFM1 on the FM-1", value = a.fm1.installBadge, tag = "row-install") { a.enter(SheetPageId.INSTALL) }
             SheetRow("Send a DX7 cartridge", value = if (a.fm1.cartBusy) "sending…" else null, divider = false, tag = "row-cart") {
-                a.cartBackTitle = "Settings"; a.page = SheetPageId.CART
+                a.cartBack = SheetPageId.SETTINGS; a.enter(SheetPageId.CART)
             }
         }
         SheetNote("A DX7 cartridge (.syx) becomes a user bank on RemoteFM1 0.3.0 or later.")

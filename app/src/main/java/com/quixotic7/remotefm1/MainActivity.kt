@@ -203,8 +203,7 @@ class MainActivity : ComponentActivity() {
                 }.onFailure { note = it.message ?: "Not imported." }
             }
             appUi.data.let { model.showMessage(note) }
-            appUi.openData(SheetPageId.STATES, null)
-            appUi.ui.sheetOpen = true
+            appUi.openSheet { appUi.openData(SheetPageId.STATES, null) }
             return
         }
         // (A7) a DX7 cartridge: the cartridge page
